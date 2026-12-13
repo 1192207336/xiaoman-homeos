@@ -2,7 +2,7 @@
 
 OpenBMB「MiniCPM 火种计划 S2」智能硬件赛道参赛项目。把一块松果 CAM 和一个百元二自由度云台，变成能教、能记、能自己动手的家庭具身智能体：**端侧先看，云端再想，技能越用越熟。**
 
-**当前状态（2026-12-13）**：不依赖开发板、不依赖 API key 就能跑通四个演示场景（验收 28/28）和 65 项单测。板端代码按 MaixPy v4 文档写，**未在实板验证**；真实模型端点、LoRA、端侧模型都还没接。进度见 [docs/tasks.md](docs/tasks.md)。
+**当前状态（2026-12-13）**：不依赖开发板、不依赖 API key 就能跑通四个演示场景（验收 28/28）和 80 项单测。板端代码按 MaixPy v4 文档写，**未在实板验证**；真实模型端点、LoRA、端侧模型都还没接。进度见 [docs/tasks.md](docs/tasks.md)。
 
 ## 快速开始
 
@@ -12,7 +12,7 @@ OpenBMB「MiniCPM 火种计划 S2」智能硬件赛道参赛项目。把一块�
 pip install -r requirements.txt
 python -m agent.cli doctor              # 环境与配置自检
 python -m sim.run_scenarios             # 四个场景端到端，验收 28 / 28
-python -m unittest discover -s tests    # 65 项单测
+python -m unittest discover -s tests    # 80 项单测
 ```
 
 `sim.run_scenarios` 会重置 `data/` 与 `demo/frames/`，并写出 `demo/report-<时间戳>.md`。
@@ -42,9 +42,10 @@ python -m agent.cli export night_check .tmp/cli/night_check.json
 python -m firmware.main --stub --seconds 5          # 门控循环，触发才取帧写事件包
 python -m firmware.harness_server --stub --port 8080 # 板端工具服务
 XIAOMAN_DEVICE_BACKEND=device XIAOMAN_DEVICE_ENDPOINT=http://127.0.0.1:8080 python -m agent.cli doctor
+python -m agent.cli ingest --port 8090               # 端侧事件包接收端（POST /ingest）
 ```
 
-设备后端下云端理解为空（除非配了真实模型端点），`vision.judge` 会失败并按降级处理——这是有意的，不拿假结果冒充。
+设备后端下云端理解为空（除非配了真实模型端点），`vision.judge` 会失败并按降级处理——这是有意的，不拿假结果冒充。事件接收端也一样：取不到帧或云端不可用时不给结论，直接推人工确认。
 
 ## 四个场景
 
@@ -60,7 +61,7 @@ XIAOMAN_DEVICE_BACKEND=device XIAOMAN_DEVICE_ENDPOINT=http://127.0.0.1:8080 pyth
 ## 目录
 
 ```
-agent/      大脑：规划闭环、工具白名单、技能库、事件记忆、自评、问答、CLI
+agent/      大脑：规划闭环、工具白名单、技能库、事件记忆、自评、问答、事件接收端、CLI
 sim/        模拟器：合成帧 + 带像素校验的云端替身 + 四个场景
 firmware/   端侧：门控、云台、硬件抽象层、工具服务、主循环（见 firmware/README.md）
 skills/     技能模板（YAML）

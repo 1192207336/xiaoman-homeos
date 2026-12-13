@@ -22,5 +22,10 @@
     "quiet_hours": "23:00-07:00",
     "daily_call_budget": 200,
     "upload_ratio_target": 0.01
+  },
+  "ingest": {
+    "host": "127.0.0.1",
+    "port": 8090,
+    "token": ""
   }
 }

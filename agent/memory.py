@@ -210,7 +210,8 @@ class EventStore:
     def __init__(self, db_path, embedder: Optional[Embedder] = None):
         self.db_path = str(db_path)
         self.embedder = embedder or HashEmbedder()
-        self.conn = sqlite3.connect(self.db_path)
+        # 接收端可能在另一个线程里写事件（服务线程与建库线程不同），连接本身仍串行使用
+        self.conn = sqlite3.connect(self.db_path, check_same_thread=False)
         self.conn.row_factory = sqlite3.Row
         self.conn.execute("PRAGMA foreign_keys = ON")
         self.conn.executescript(_SCHEMA)

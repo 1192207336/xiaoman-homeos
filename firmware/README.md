@@ -34,7 +34,7 @@ python -m unittest discover -s tests -p "test_device_contract.py" -v
 3. **舵机**：先**不装云台**空转，确认两个通道都能动、方向与 `ptz.py` 的正方向一致（yaw 正向为右转、pitch 正向为抬头），再装云台。
    引脚与 PWM 通道按板子丝印核对：MaixCAM 上 WiFi 占用 SDIO1，官方文档提示 PWM4~9 不建议使用，`config.json` 里的 `yaw_pwm` / `pitch_pwm` 需要按实际可用通道改。
 4. **限位与堵转**：把云台手动转到两端，记录实际角度，改 `config.json` 的 `presets` 与 `ptz.py` 的 `YAW_LIMIT` / `PITCH_LIMIT`，确认 `trapezoid_profile` 算出的时长够用（单次转动目标 1.5s 内到位）。
-5. **门控**：跑 `python main.py --config config.json`，在镜头前晃手，确认 `spool/events.jsonl` 出现事件包且静止时不触发；按噪声底调 `gate.motion_threshold`。
+5. **门控**：跑 `python main.py --config config.json`，在镜头前晃手，确认 `spool/events.jsonl` 出现事件包且静止时不触发；按噪声底调 `gate.motion_threshold`。要让事件包直接进 Agent，把 `upload_url` 填成 `http://<PC>:8090/ingest`（PC 上先跑 `python -m agent.cli ingest --port 8090`），`token` 填与 Agent 侧 `ingest.token`、`device.token` 一致的值。
 6. **Harness**：跑 `python harness_server.py --config config.json`，在 PC 上 `curl http://<板IP>:8080/health`，再用 `XIAOMAN_DEVICE_BACKEND=device XIAOMAN_DEVICE_ENDPOINT=http://<板IP>:8080 python -m agent.cli doctor` 确认 Agent 能连上。
 7. **语音与 IO**：`MaixHAL.speaker_speak` / `mic_listen` / `gpio_write` 目前抛 `HALNotReady`（MaixPy 音频与 GPIO SDK 待确认）。接上之前，Agent 侧会按「失败降级」处理：播报与确认走屏幕和通知，不静默失败。
 
@@ -42,4 +42,4 @@ python -m unittest discover -s tests -p "test_device_contract.py" -v
 
 - `MaixHAL` 全部代码按 MaixPy v4 文档写（`camera.Camera` / `image.resize` / `to_format(FMT_GRAYSCALE)` / `to_bytes` / `pwm.PWM` / `pinmap.set_pin_function` / `display.Display`），**没有在实板上跑过**，首次上板以自检清单为准。
 - 端侧轻量模型（`MaixHAL.detect`）恒返回 0，门控退化为「运动 + 声音/IMU」两路投票；模型部署属 W3。
-- 端侧事件包目前只写 `spool/events.jsonl` 与可选 `upload_url`；Agent 侧的接收端属 W2 联调项，见 `docs/tasks.md`。
+- 端侧事件包写 `spool/events.jsonl`，配了 `upload_url` 会 POST 给 Agent 的接收端（PC 上 `python -m agent.cli ingest --port 8090`）；接收端已实现并有端侧→Agent 的 HTTP 回路测试，板上只需把 `upload_url` 与 token 填对。

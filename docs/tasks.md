@@ -18,7 +18,7 @@
 | 自评与技能自演化闭环 | ✅ | `agent/review.py`（模拟器内验证升版与回滚） |
 | 端侧门控与云台逻辑 | ✅ | `firmware/gating.py` `firmware/ptz.py`（有单测） |
 | 板端工具服务与契约 | ✅ | `firmware/hal.py` `firmware/harness_server.py` `tests/test_device_contract.py` |
-| 独立单测套件 | ✅ | `python -m unittest discover -s tests`（64 项） |
+| 独立单测套件 | ✅ | `python -m unittest discover -s tests`（80 项） |
 | 采集 800 张并定标注规范 | ⬜ | `train/README.md` 待补 |
 | API 打通（真实模型端点） | ⬜ | 接口已留：`config.json` 或 `XIAOMAN_LLM_*` |
 | 初审材料初稿 | 🟡 | `docs/plan.md` 第 12 节表单草稿 |
@@ -31,7 +31,7 @@
 | 舵机限位与机位校准 | ⏳ | 校准后改 `firmware/config.json` 的 `presets` 与 `ptz.py` 限位 |
 | 端侧模型部署 v1 | ⬜ | 部署后接 `MaixHAL.detect`，门控从两路投票升到三路 |
 | 场景 1、4 上板跑通 | ⏳ | 切换：`XIAOMAN_DEVICE_BACKEND=device XIAOMAN_DEVICE_ENDPOINT=http://<板IP>:8080` |
-| 端侧事件包 → Agent 的接收端 | ⬜ | 现在端侧只写 `spool/events.jsonl` 与可选 `upload_url`，Agent 侧还没有接收端 |
+| 端侧事件包 → Agent 的接收端 | ✅ | `agent/ingest.py`（`POST /ingest`）+ `tests/test_ingest.py`；板上把 `upload_url` 指到 `http://<PC>:8090/ingest` |
 | 板端语音与 PMOD IO | ⬜ | `MaixHAL` 里抛 `HALNotReady`，Agent 侧已按失败降级处理 |
 | 12-23 提交初审版 | ⬜ | 含硬件演示；26 日未过初审则转 1 月 6 日拍摄、8 日前寄回 |
 
@@ -41,7 +41,7 @@
 | --- | --- | --- |
 | MiniCPM-V LoRA 训练与评测 | ⬜ | 3090；数据与脚本放 `train/` |
 | 技能自演化闭环上板验证 | ⬜ | 模拟器里已验证（升版、回滚、连续失败转人工） |
-| 异常告警链路（门控→复核→分级推送→语音确认） | ⬜ | 模拟器已验证，上板补实测延迟 |
+| 异常告警链路（门控→复核→分级推送→语音确认） | ⬜ | 接收端与模拟器已验证（含端侧→Agent 的 HTTP 回路测试），上板补实测延迟与语音确认 |
 | 场景 2 定时执行验证 | ⬜ | 模拟器已验证 cron 解析与次日复判 |
 
 ## W4 · 01-02 ~ 01-08

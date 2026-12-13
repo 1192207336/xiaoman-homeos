@@ -8,7 +8,8 @@
    触发才取帧 → 事件包                ├─ 工具白名单 registry             MiniCPM-V     场景理解/复核
  云台(ptz.py) ← PWM                   ├─ 技能库 skills（版本化）          MiniCPM-OCR   票据字段
  harness_server.py ←── HTTP ─────────┤  事件记忆库 memory（时间+向量+实体）
-   /tool/*  /frames/*                 └─ 自评 review → 补丁 → 升版/回滚
+   /tool/*  /frames/*                 ├─ 事件接收 ingest（POST /ingest）
+ 事件包 ──── POST /ingest ────────────┴─ 自评 review → 补丁 → 升版/回滚
 ```
 
 ## 分层与目录
@@ -16,10 +17,10 @@
 | 目录 | 职责 | 关键文件 |
 | --- | --- | --- |
 | `firmware/` | 端侧：门控、云台、硬件抽象、工具服务 | `gating.py` `ptz.py` `hal.py` `harness_server.py` `main.py` |
-| `agent/` | 大脑：规划、工具、技能、记忆、自评、问答 | `planner.py` `tools/` `skills.py` `memory.py` `review.py` `qa.py` `teach.py` `cli.py` |
+| `agent/` | 大脑：规划、工具、技能、记忆、自评、问答、事件接收 | `planner.py` `tools/` `skills.py` `memory.py` `review.py` `qa.py` `teach.py` `ingest.py` `cli.py` |
 | `sim/` | 模拟器：合成帧 + 带像素校验的云端替身，四个场景端到端 | `world.py` `camera.py` `backends.py` `run_scenarios.py` |
 | `skills/` | 技能模板（YAML，运行时转 JSON 版本化存储） | `night_check.yaml` `leave_patrol.yaml` |
-| `tests/` | 单测 + 板端契约测试 | `test_core.py` `test_agent_loop.py` `test_device_contract.py` |
+| `tests/` | 单测 + 板端契约测试 + 事件接收测试 | `test_core.py` `test_agent_loop.py` `test_device_contract.py` `test_ingest.py` |
 
 ## 工具层：唯一的安全边界
 
@@ -83,6 +84,18 @@
 - `firmware/harness_server.py`：把 HAL 暴露成 `POST /tool/*` 与 `GET /frames/*`，与 `agent/tools/backends.py` 的 `DeviceBackend._ROUTES` 一一对应；Bearer token 鉴权；`HALNotReady` 映射为 501。
 
 `DeviceBackend` 拿到帧 URL 后会下载到本地 `data/frames/`，视觉模型只认本地文件。
+
+## 事件接收：端侧 → Agent
+
+`firmware/main.py` 触发后把事件包（时间、机位、门控得分与命中原因、帧 URL）写进 `spool/events.jsonl`，配了 `upload_url` 再 POST 一份。Agent 侧由 `agent/ingest.py` 接：
+
+- `POST /ingest`：入站 Bearer token 校验（`ingest.token`），请求体上限 512KB、最多 5 帧，包结构不合法回 400。
+- 拉帧用**板端** token（`device.token`），与入站 token 互不相干；本地路径必须落在数据目录内，远程帧下载后落到 `data/frames/`。
+- 复核走同一套工具注册表（`vision.judge`），所以白名单、参数校验、通知落盘与规划闭环完全一致。
+- 分级：异常 → `urgent` 推送并播报；看不清 → `human_confirm`；无异常 → `info`。取不到帧或云端不可用时**不给结论**，直接降级为人工确认。
+- 每次接收追加一行到 `data/ingest.jsonl`（门控得分、帧 id、结论、通知 id、事件 id），复盘时能对上端侧触发与云端结论。
+
+单线程顺序处理（`HTTPServer`），事件库与技能库不需要并发保护。
 
 ## 后端可插拔
 

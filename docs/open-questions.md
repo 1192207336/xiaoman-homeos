@@ -28,7 +28,7 @@
 
 | # | 问题 | 状态 | 结论 / 来源 |
 | --- | --- | --- | --- |
-| 13 | 端侧事件包如何进 Agent（接收端协议） | 待定 | 现在端侧只写 `spool/events.jsonl` 与可选 `upload_url`；W2 决定是 Agent 起 HTTP 接收端还是轮询 spool |
+| 13 | 端侧事件包如何进 Agent（接收端协议） | 已定 | Agent 起 HTTP 接收端 `POST /ingest`（`agent/ingest.py`），入站 token 与拉帧用的板端 token 分开；契约与回路测试见 `tests/test_ingest.py` |
 | 14 | 真实模型的证据区域是否需要像素级校验 | 待定 | 现在 `LLMCloud` 标 `verified: None`；模拟器替身会逐帧比对 |
 | 15 | 记忆检索的嵌入模型 | 待定 | 现在用本地确定性字符 n-gram；换 bge-small 只需实现 `Embedder` |
 | 16 | 静默时段与定时技能的冲突策略 | 已定 | 静态校验直接拦下「定时触发落在静默时段且含非 urgent 播报」的技能 |

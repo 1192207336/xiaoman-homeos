@@ -50,10 +50,20 @@ class SafetyConfig:
 
 
 @dataclass
+class IngestConfig:
+    """端侧事件包接收端。token 为空表示不校验，只适合本机联调。"""
+
+    host: str = "127.0.0.1"
+    port: int = 8090
+    token: str = ""
+
+
+@dataclass
 class Config:
     llm: LLMConfig = field(default_factory=LLMConfig)
     device: DeviceConfig = field(default_factory=DeviceConfig)
     safety: SafetyConfig = field(default_factory=SafetyConfig)
+    ingest: IngestConfig = field(default_factory=IngestConfig)
     data_dir: Path = DATA_DIR
 
     # ---- 派生路径 ----
@@ -97,7 +107,8 @@ class Config:
         p = Path(path) if path else ROOT / "config.json"
         if p.exists():
             raw = json.loads(p.read_text(encoding="utf-8"))
-            for section, cls_ in (("llm", LLMConfig), ("device", DeviceConfig), ("safety", SafetyConfig)):
+            for section, cls_ in (("llm", LLMConfig), ("device", DeviceConfig),
+                                  ("safety", SafetyConfig), ("ingest", IngestConfig)):
                 if section in raw:
                     known = {f for f in cls_().__dict__}
                     setattr(cfg, section, cls_(**{k: v for k, v in raw[section].items() if k in known}))
@@ -127,6 +138,14 @@ class Config:
         for key, attr in dev_map.items():
             if env.get(key):
                 setattr(self.device, attr, env[key])
+        ingest_map = {
+            "XIAOMAN_INGEST_HOST": "host",
+            "XIAOMAN_INGEST_PORT": "port",
+            "XIAOMAN_INGEST_TOKEN": "token",
+        }
+        for key, attr in ingest_map.items():
+            if env.get(key):
+                setattr(self.ingest, attr, int(env[key]) if attr == "port" else env[key])
         if env.get("XIAOMAN_DATA_DIR"):
             self.data_dir = Path(env["XIAOMAN_DATA_DIR"]).expanduser()
 

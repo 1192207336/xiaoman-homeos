@@ -4,8 +4,7 @@
     PC 联调：python -m firmware.main --stub --seconds 5
 
 触发后把事件包追加到 spool/events.jsonl（帧留在板上，由 harness 的 /frames 提供下载）；
-配置了 upload_url 时同时 POST 一份事件包。Agent 侧的事件接收端属于 W2 联调项，
-见 docs/tasks.md。
+配置了 upload_url 时同时 POST 一份给 Agent 侧接收端（agent/ingest.py，POST /ingest）。
 """
 import argparse
 import json

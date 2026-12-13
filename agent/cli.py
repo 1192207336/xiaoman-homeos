@@ -5,6 +5,7 @@
     python -m agent.cli teach "以后每晚 10 点检查门窗和燃气" --confirm
     python -m agent.cli run night_check
     python -m agent.cli ask "我护照放哪了"
+    python -m agent.cli ingest --port 8090
 """
 from __future__ import annotations
 
@@ -209,6 +210,30 @@ def cmd_export(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_ingest(args: argparse.Namespace) -> int:
+    from .ingest import Ingest, serve
+
+    cfg = Config.load(Path(args.config) if args.config else None)
+    rt = Runtime(cfg)
+    host = args.host or cfg.ingest.host
+    port = args.port or cfg.ingest.port
+    token = cfg.ingest.token
+    ingest = Ingest(cfg, rt.registry, rt.memory, rt.backend, rt.cloud,
+                    device_token=cfg.device.token)
+    server = serve(ingest, host, port, token)
+    print("事件接收端：http://%s:%d/ingest（入站 token：%s）"
+          % (host, server.server_port, "已启用" if token else "未设置"))
+    print("接收记录：%s" % ingest.log_path)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        print("\n已停止。")
+    finally:
+        server.server_close()
+        rt.close()
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="xiaoman", description="小满 · 会成长的具身家庭 OS")
     p.add_argument("--config", help="配置文件路径，默认仓库根 config.json")
@@ -235,6 +260,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     sub.add_parser("skills", help="列出技能与版本").set_defaults(func=cmd_skills)
     sub.add_parser("runs", help="汇总执行日志").set_defaults(func=cmd_runs)
+
+    ing = sub.add_parser("ingest", help="起端侧事件包接收端（POST /ingest）")
+    ing.add_argument("--host", help="缺省取配置 ingest.host")
+    ing.add_argument("--port", type=int, help="缺省取配置 ingest.port")
+    ing.set_defaults(func=cmd_ingest)
 
     e = sub.add_parser("events", help="列出事件记忆")
     e.add_argument("--limit", type=int, default=20)
