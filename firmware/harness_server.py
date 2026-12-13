@@ -1,0 +1,220 @@
+"""板端工具服务（CPM Harness）：把身体能力暴露成 HTTP，供 Agent 的 DeviceBackend 调用。
+
+路由与 agent/tools/backends.py 里 DeviceBackend._ROUTES 一一对应：
+  POST /tool/ptz/goto        {"preset": "door"}
+  POST /tool/ptz/move        {"yaw": -60, "pitch": 10, "speed": 1.0}
+  POST /tool/camera/capture  {"preset": "door", "burst": 3}
+  POST /tool/screen/show     {"title": ..., "body": ..., "buttons": [...]}
+  POST /tool/speaker/speak   {"text": ...}
+  POST /tool/mic/listen      {"seconds": 2}
+  POST /tool/gpio/write      {"pin": 3, "value": 1}
+另有：
+  GET  /frames/<文件名>      取关键帧（Agent 下载到本地再交给视觉模型）
+  GET  /health               设备自检
+
+鉴权：Authorization: Bearer <token>，token 为空则不校验。
+响应：{"ok": true, ...} 或 {"ok": false, "error": "..."}。
+
+PC 联调（假设备）：
+    python -m firmware.harness_server --stub --port 8080
+板上：
+    python harness_server.py --config config.json
+"""
+import argparse
+import json
+import os
+import socket
+
+try:
+    from .hal import HALNotReady, MaixHAL, StubHAL
+except ImportError:  # 板上平铺上传时没有包结构
+    from hal import HALNotReady, MaixHAL, StubHAL
+
+_REASONS = {200: "OK", 400: "Bad Request", 401: "Unauthorized", 404: "Not Found",
+            500: "Server Error", 501: "Not Implemented"}
+
+
+def _ptz_goto(hal, payload):
+    return hal.ptz_goto(payload["preset"])
+
+
+def _ptz_move(hal, payload):
+    return hal.ptz_move(float(payload["yaw"]), float(payload["pitch"]),
+                        float(payload.get("speed", 1.0)))
+
+
+def _camera_capture(hal, payload):
+    return hal.camera_capture(payload.get("preset"), int(payload.get("burst", 1)))
+
+
+def _screen_show(hal, payload):
+    return hal.screen_show(payload["title"], payload.get("body", ""),
+                           payload.get("buttons") or [])
+
+
+def _speaker_speak(hal, payload):
+    return hal.speaker_speak(payload["text"])
+
+
+def _mic_listen(hal, payload):
+    return hal.mic_listen(float(payload["seconds"]))
+
+
+def _gpio_write(hal, payload):
+    return hal.gpio_write(int(payload["pin"]), int(payload["value"]))
+
+
+ROUTES = {
+    "ptz/goto": _ptz_goto,
+    "ptz/move": _ptz_move,
+    "camera/capture": _camera_capture,
+    "screen/show": _screen_show,
+    "speaker/speak": _speaker_speak,
+    "mic/listen": _mic_listen,
+    "gpio/write": _gpio_write,
+}
+
+
+class Harness:
+    def __init__(self, hal, token="", host="0.0.0.0", port=8080):
+        self.hal = hal
+        self.token = token
+        self.host = host
+        self.port = port
+
+    # ---- 路由 ----
+    def dispatch(self, method, path, headers, body):
+        if method == "GET" and path == "/health":
+            return 200, {"ok": True, "hal": type(self.hal).__name__,
+                         "preset": getattr(self.hal, "preset", "")}
+        if method == "GET" and path.startswith("/frames/"):
+            return self._serve_frame(path[len("/frames/"):])
+        if method != "POST" or not path.startswith("/tool/"):
+            return 404, {"ok": False, "error": "未知路由 %s %s" % (method, path)}
+        if self.token and headers.get("authorization", "") != "Bearer " + self.token:
+            return 401, {"ok": False, "error": "未授权"}
+
+        route = path[len("/tool/"):]
+        handler = ROUTES.get(route)
+        if handler is None:
+            return 404, {"ok": False, "error": "未知工具 %s" % route}
+        try:
+            payload = json.loads(body.decode("utf-8")) if body else {}
+        except ValueError:
+            return 400, {"ok": False, "error": "请求体不是合法 JSON"}
+        if not isinstance(payload, dict):
+            return 400, {"ok": False, "error": "请求体应为 object"}
+
+        try:
+            result = handler(self.hal, payload)
+        except HALNotReady as e:
+            return 501, {"ok": False, "error": str(e)}
+        except (KeyError, TypeError, ValueError) as e:
+            return 400, {"ok": False, "error": "%s: %s" % (type(e).__name__, e)}
+        except Exception as e:  # 硬件类故障
+            return 500, {"ok": False, "error": "%s: %s" % (type(e).__name__, e)}
+
+        out = {"ok": True}
+        if isinstance(result, dict):
+            out.update(result)
+        return 200, out
+
+    def _serve_frame(self, name):
+        if not name or "/" in name or "\\" in name or ".." in name:
+            return 400, {"ok": False, "error": "非法文件名"}
+        path = os.path.join(self.hal.frames_dir, name)
+        if not os.path.exists(path):
+            return 404, {"ok": False, "error": "帧不存在"}
+        with open(path, "rb") as fh:
+            return 200, ("image/jpeg", fh.read())
+
+    # ---- HTTP ----
+    def serve_forever(self):
+        srv = socket.socket()
+        try:
+            srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        except Exception:
+            pass
+        srv.bind((self.host, self.port))
+        srv.listen(4)
+        self.port = srv.getsockname()[1]
+        while True:
+            conn, _addr = srv.accept()
+            try:
+                self._serve_conn(conn)
+            except Exception:
+                pass  # 单个连接出错不影响服务
+            finally:
+                try:
+                    conn.close()
+                except Exception:
+                    pass
+
+    def _serve_conn(self, conn):
+        data = b""
+        while b"\r\n\r\n" not in data:
+            chunk = conn.recv(4096)
+            if not chunk:
+                return
+            data += chunk
+        head, _, rest = data.partition(b"\r\n\r\n")
+        lines = head.decode("utf-8", "replace").split("\r\n")
+        parts = lines[0].split(" ")
+        method = parts[0] if parts else ""
+        path = parts[1] if len(parts) > 1 else "/"
+        headers = {}
+        for line in lines[1:]:
+            if ":" in line:
+                key, _, value = line.partition(":")
+                headers[key.strip().lower()] = value.strip()
+        length = int(headers.get("content-length", "0") or 0)
+        while len(rest) < length:
+            chunk = conn.recv(4096)
+            if not chunk:
+                break
+            rest += chunk
+        status, payload = self.dispatch(method, path.split("?")[0], headers, rest[:length])
+        self._send(conn, status, payload)
+
+    def _send(self, conn, status, payload):
+        if isinstance(payload, tuple):
+            ctype, body = payload
+        else:
+            ctype = "application/json; charset=utf-8"
+            body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        head = ("HTTP/1.1 %d %s\r\nContent-Type: %s\r\nContent-Length: %d\r\n"
+                "Connection: close\r\n\r\n" % (status, _REASONS.get(status, "OK"), ctype, len(body)))
+        raw = head.encode("utf-8") + body
+        try:
+            conn.sendall(raw)
+        except AttributeError:
+            conn.send(raw)
+
+
+def build_hal(cfg, stub, port):
+    if stub:
+        return StubHAL(cfg.get("frames_dir", "frames"), "http://127.0.0.1:%d" % port,
+                       cfg.get("presets"))
+    return MaixHAL(cfg)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="小满板端工具服务（CPM Harness）")
+    parser.add_argument("--config", default="config.json")
+    parser.add_argument("--stub", action="store_true", help="用假设备起服务（PC 联调）")
+    parser.add_argument("--host", default="0.0.0.0")
+    parser.add_argument("--port", type=int, default=8080)
+    args = parser.parse_args(argv)
+
+    cfg = {}
+    if os.path.exists(args.config):
+        with open(args.config, encoding="utf-8") as fh:
+            cfg = json.load(fh)
+    hal = build_hal(cfg, args.stub, args.port)
+    print("harness: %s on %s:%d" % (type(hal).__name__, args.host, args.port))
+    Harness(hal, token=cfg.get("token", ""), host=args.host, port=args.port).serve_forever()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

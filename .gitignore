@@ -1,0 +1,17 @@
+__pycache__/
+*.py[cod]
+.venv/
+.tmp/
+
+# 运行时数据：事件库、关键帧、执行日志、技能库版本
+data/
+
+# 模拟器产物：关键帧每次跑 demo 都会重生成（报告 demo/report-*.md 保留入库）
+demo/frames/
+
+# 板端联调产物（firmware.main / harness_server --stub 在仓库根起的目录）
+frames/
+spool/
+
+# 本地配置（含 API key），模板见 config.example.json
+config.json

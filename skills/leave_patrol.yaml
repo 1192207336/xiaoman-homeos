@@ -1,0 +1,30 @@
+# 技能模板：语音触发的一次性巡检（听到「我出门了」时执行）。
+skill_id: leave_patrol
+version: 1
+description: 出门前看一圈：门口快递、茶几水杯、厨房燃气
+trigger:
+  type: voice
+  phrase: 我出门了
+preconditions:
+  - cloud_online
+  - ptz_ready
+steps:
+  - tool: camera.capture
+    args: {preset: door, burst: 3}
+  - tool: vision.judge
+    args: {question: 门口是否有快递, evidence: true}
+  - tool: ocr.extract
+    args: {fields: [快递单号, 收件人, 手机, 地址]}
+  - tool: camera.capture
+    args: {preset: table, burst: 3}
+  - tool: vision.judge
+    args: {question: 水杯是否已收起, evidence: true}
+  - tool: speaker.speak
+    args: {text: "出门巡检完成：{{result}}", level: info}
+success_criteria:
+  - 「快递」有明确结论
+  - 「水杯」有明确结论
+fallback:
+  - retry_once
+  - notify_human
+source_text: 我出门了，帮我看一圈

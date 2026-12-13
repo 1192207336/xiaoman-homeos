@@ -1,0 +1,6 @@
+# The agent itself uses only the standard library (urllib / sqlite3 / json / dataclasses).
+# These are optional:
+#   Pillow  - simulator frame rendering (sim/camera.py)
+#   PyYAML  - loading skill templates from skills/*.yaml
+Pillow>=9.0
+PyYAML>=5.4

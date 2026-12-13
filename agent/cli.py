@@ -1,0 +1,263 @@
+"""命令行入口。
+
+    python -m agent.cli doctor
+    python -m agent.cli demo
+    python -m agent.cli teach "以后每晚 10 点检查门窗和燃气" --confirm
+    python -m agent.cli run night_check
+    python -m agent.cli ask "我护照放哪了"
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from datetime import datetime
+from pathlib import Path
+from typing import Any, Dict, Optional
+
+from .cloud import LLMCloud
+from .config import ROOT, Config
+from .console import utf8_stdio
+from .llm import ScriptedClient, build_client
+from .memory import EventStore
+from .planner import Planner
+from .qa import answer
+from .review import apply_run, summarize_runs
+from .skills import SkillStore
+from .teach import describe, propose_skill, propose_with_llm, register
+from .tools.backends import DeviceBackend
+from .tools.builtin import build_registry
+
+
+class Runtime:
+    def __init__(self, cfg: Config, now: Optional[datetime] = None):
+        self.cfg = cfg
+        self.now = now or datetime.now()
+        cfg.ensure_dirs()
+        self.registry = build_registry()
+        self.memory = EventStore(cfg.db_path)
+        self.store = SkillStore(cfg.skills_dir)
+        self.world = None
+
+        if cfg.device.backend == "device":
+            self.backend = DeviceBackend(cfg.device.endpoint, cfg.device.token,
+                                         cfg.device.timeout, frames_dir=cfg.frames_dir)
+            self.cloud = None
+        else:
+            from sim.backends import SimBackend, SimCloud
+            from sim.world import World
+
+            self.world = World().default_home()
+            self.backend = SimBackend(self.world, cfg.frames_dir, now_fn=lambda: self.now)
+            self.cloud = SimCloud(self.world)
+
+        if cfg.llm.backend == "openai_compat":
+            self.llm = build_client(cfg.llm)
+            self.cloud = LLMCloud(self.llm, cfg.llm.vision_model, cfg.llm.ocr_model)
+        else:
+            self.llm = ScriptedClient()
+
+        self.planner = Planner(self.llm, self.registry, cfg, memory=self.memory,
+                               skill_store=self.store, now_fn=lambda: self.now,
+                               backend=self.backend, cloud=self.cloud)
+
+    def close(self) -> None:
+        self.memory.close()
+
+
+# ---------------- 子命令 ----------------
+def cmd_doctor(args: argparse.Namespace) -> int:
+    cfg = Config.load(Path(args.config) if args.config else None)
+    print("Python      : %s" % sys.version.split()[0])
+    print("仓库根      : %s" % ROOT)
+    print("数据目录    : %s" % cfg.data_dir)
+    print("大脑后端    : %s (model=%s vision=%s)" % (cfg.llm.backend, cfg.llm.model or "-",
+                                                 cfg.llm.vision_model or "-"))
+    print("身体后端    : %s (endpoint=%s)" % (cfg.device.backend, cfg.device.endpoint or "-"))
+    problems = cfg.validate()
+    print("配置问题    : %s" % ("无" if not problems else "；".join(problems)))
+
+    registry = build_registry()
+    print("工具白名单  : %s" % ", ".join(registry.names()))
+
+    from firmware.gating import Gate
+    from firmware.ptz import PTZ, trapezoid_profile
+
+    gate = Gate()
+    quiet = bytes([100] * 768)
+    gate.update(quiet, now_s=0.0)
+    idle = gate.update(quiet, now_s=1.0)
+    gate.update(bytes([200] * 768), model_conf=0.8, now_s=2.0)
+    hit = gate.update(bytes([240] * 768), model_conf=0.8, now_s=3.0)
+    print("门控自检    : 空闲 score=%.2f trigger=%s → 命中 score=%.2f votes=%d trigger=%s"
+          % (idle["score"], idle["trigger"], hit["score"], hit["votes"], hit["trigger"]))
+    plan = PTZ().plan_move(-60, 10)
+    print("云台自检    : 转到门口 %.2fs，脉宽 yaw=%dus pitch=%dus"
+          % (plan["elapsed_s"], plan["pulse_us"]["yaw"], plan["pulse_us"]["pitch"]))
+    print("梯形规划    : 30° 用时 %.2fs" % trapezoid_profile(30)[0])
+    return 1 if problems else 0
+
+
+def cmd_demo(args: argparse.Namespace) -> int:
+    from sim.run_scenarios import main as demo_main
+
+    return demo_main()
+
+
+def cmd_teach(args: argparse.Namespace) -> int:
+    cfg = Config.load(Path(args.config) if args.config else None)
+    rt = Runtime(cfg)
+    skill = propose_skill(args.text, rt.registry, rt.store, now=rt.now)
+    if cfg.llm.backend == "openai_compat" and not args.no_llm:
+        refined = propose_with_llm(args.text, rt.llm, rt.registry, skill)
+        if refined is not None:
+            print("（已由大模型精修）")
+            skill = refined
+    print(describe(skill))
+    print(json.dumps(skill.to_dict(), ensure_ascii=False, indent=2))
+    if not args.confirm:
+        print("\n未入库：加 --confirm 确认注册。")
+        rt.close()
+        return 0
+    registered = register(skill, rt.store, rt.registry, confirmed=True,
+                          max_steps=cfg.safety.max_steps, quiet_hours=cfg.safety.quiet_hours,
+                          now=rt.now)
+    print("\n已注册：%s v%d" % (registered.skill_id, registered.version))
+    rt.close()
+    return 0
+
+
+def cmd_run(args: argparse.Namespace) -> int:
+    cfg = Config.load(Path(args.config) if args.config else None)
+    now = datetime.fromisoformat(args.now) if args.now else datetime.now()
+    rt = Runtime(cfg, now=now)
+    skill = rt.store.load(args.skill_id)
+    record = rt.planner.run_skill(skill)
+    iteration = apply_run(skill, record, rt.store, rt.registry, now)
+    print("状态 %s｜自评 %s｜%s" % (record.status, iteration["eval"]["status"],
+                                iteration["eval"]["reason"]))
+    for step in record.steps:
+        mark = "ok " if step.ok else "ERR"
+        summary = (step.observation or {}).get("conclusion") or (step.observation or {}).get("text") or ""
+        print("  [%s] %-16s %s %s" % (mark, step.tool, summary, step.error))
+    if iteration.get("upgraded"):
+        print("技能升到 v%d：%s" % (iteration["version"], iteration.get("patch_notes", "")))
+        for line in iteration.get("diff", []):
+            print("  " + line)
+    print("日志：%s" % (cfg.runs_dir / ("%s.json" % record.run_id)))
+    rt.close()
+    return 0 if record.status == "success" else 1
+
+
+def cmd_ask(args: argparse.Namespace) -> int:
+    cfg = Config.load(Path(args.config) if args.config else None)
+    rt = Runtime(cfg)
+    result = answer(args.question, rt.memory, llm=rt.llm, now=rt.now, top_k=args.top_k)
+    print(result["answer"])
+    for card in result["cards"]:
+        print("  证据 #%d %s %s 置信%.2f %s" % (card["event_id"], card["ts"], card["room"],
+                                            card["confidence"], card["summary"]))
+    rt.close()
+    return 0
+
+
+def cmd_skills(args: argparse.Namespace) -> int:
+    cfg = Config.load(Path(args.config) if args.config else None)
+    store = SkillStore(cfg.skills_dir)
+    for skill in store.list_skills():
+        stats = skill.stats
+        print("%-22s v%-3d runs=%-3d ok=%-3d fail=%-3d %s" % (
+            skill.skill_id, skill.version, stats.get("runs", 0), stats.get("success", 0),
+            stats.get("fail", 0), json.dumps(skill.trigger, ensure_ascii=False)))
+        print("    版本：%s" % store.versions(skill.skill_id))
+    return 0
+
+
+def cmd_events(args: argparse.Namespace) -> int:
+    cfg = Config.load(Path(args.config) if args.config else None)
+    memory = EventStore(cfg.db_path)
+    print(json.dumps(memory.stats(), ensure_ascii=False))
+    for card in memory.all(args.limit):
+        print("#%-4d %s %-8s %-6s %.2f %s" % (card.event_id, card.ts, card.room, card.entity or "-",
+                                            card.confidence, card.summary))
+    memory.close()
+    return 0
+
+
+def cmd_runs(args: argparse.Namespace) -> int:
+    cfg = Config.load(Path(args.config) if args.config else None)
+    for row in summarize_runs(cfg.runs_dir):
+        print("%-22s %-10s eval=%-8s steps=%-3d events=%-3d %s" % (
+            row["run_id"], row["status"], row["eval"] or "-", row["steps"], row["events"],
+            row["goal"][:40]))
+    return 0
+
+
+def cmd_rollback(args: argparse.Namespace) -> int:
+    cfg = Config.load(Path(args.config) if args.config else None)
+    store = SkillStore(cfg.skills_dir)
+    skill = store.rollback(args.skill_id, args.version)
+    print("已回滚 %s → v%d" % (skill.skill_id, skill.version))
+    return 0
+
+
+def cmd_export(args: argparse.Namespace) -> int:
+    cfg = Config.load(Path(args.config) if args.config else None)
+    store = SkillStore(cfg.skills_dir)
+    path = store.export(args.skill_id, Path(args.path), args.version)
+    print("已导出：%s" % path)
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="xiaoman", description="小满 · 会成长的具身家庭 OS")
+    p.add_argument("--config", help="配置文件路径，默认仓库根 config.json")
+    sub = p.add_subparsers(dest="command", required=True)
+
+    sub.add_parser("doctor", help="环境与配置自检").set_defaults(func=cmd_doctor)
+    sub.add_parser("demo", help="跑四个演示场景并生成报告").set_defaults(func=cmd_demo)
+
+    t = sub.add_parser("teach", help="把一句话教成技能")
+    t.add_argument("text")
+    t.add_argument("--confirm", action="store_true", help="确认并注册入库")
+    t.add_argument("--no-llm", action="store_true", help="只用规则解析，不用大模型精修")
+    t.set_defaults(func=cmd_teach)
+
+    r = sub.add_parser("run", help="执行已注册技能")
+    r.add_argument("skill_id")
+    r.add_argument("--now", help="指定执行时间（ISO），用于复现定时任务")
+    r.set_defaults(func=cmd_run)
+
+    a = sub.add_parser("ask", help="回溯问答")
+    a.add_argument("question")
+    a.add_argument("--top-k", type=int, default=3)
+    a.set_defaults(func=cmd_ask)
+
+    sub.add_parser("skills", help="列出技能与版本").set_defaults(func=cmd_skills)
+    sub.add_parser("runs", help="汇总执行日志").set_defaults(func=cmd_runs)
+
+    e = sub.add_parser("events", help="列出事件记忆")
+    e.add_argument("--limit", type=int, default=20)
+    e.set_defaults(func=cmd_events)
+
+    rb = sub.add_parser("rollback", help="回滚技能版本")
+    rb.add_argument("skill_id")
+    rb.add_argument("version", type=int)
+    rb.set_defaults(func=cmd_rollback)
+
+    ex = sub.add_parser("export", help="导出技能 JSON")
+    ex.add_argument("skill_id")
+    ex.add_argument("path")
+    ex.add_argument("--version", type=int)
+    ex.set_defaults(func=cmd_export)
+    return p
+
+
+def main(argv: Optional[list] = None) -> int:
+    utf8_stdio()
+    args = build_parser().parse_args(argv)
+    return args.func(args)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

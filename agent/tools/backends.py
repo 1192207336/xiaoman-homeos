@@ -1,0 +1,173 @@
+"""身体与云端后端协议 + 真实设备后端（CPM Harness over HTTP）。
+
+端侧固件与模拟器实现同一套方法签名，所以板到之前写的 Agent 代码不用改，
+只把 device.backend 从 sim 切到 device。
+"""
+from __future__ import annotations
+
+import json
+import re
+import urllib.error
+import urllib.request
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+
+from .registry import ToolError
+
+
+class BodyBackend:
+    """身体：看、转、说、显示、听、IO。"""
+
+    def check_precondition(self, name: str) -> bool:
+        """技能前置检查，如 cloud_online / ptz_ready。默认恒为真。"""
+        return True
+
+    def ptz_goto(self, preset: str) -> Dict[str, Any]:
+        raise NotImplementedError
+
+    def ptz_move(self, yaw: float, pitch: float, speed: float = 1.0) -> Dict[str, Any]:
+        raise NotImplementedError
+
+    def camera_capture(self, preset: Optional[str], burst: int = 1) -> Dict[str, Any]:
+        raise NotImplementedError
+
+    def screen_show(self, title: str, body: str, buttons: List[str]) -> Dict[str, Any]:
+        raise NotImplementedError
+
+    def speaker_speak(self, text: str) -> Dict[str, Any]:
+        raise NotImplementedError
+
+    def mic_listen(self, seconds: float) -> Dict[str, Any]:
+        raise NotImplementedError
+
+    def gpio_write(self, pin: int, value: int) -> Dict[str, Any]:
+        raise NotImplementedError
+
+
+class CloudBackend:
+    """云端理解：场景判断与票据识别。"""
+
+    def vision_judge(self, question: str, frames: List[Dict[str, Any]],
+                     evidence: bool = True) -> Dict[str, Any]:
+        raise NotImplementedError
+
+    def ocr_extract(self, frame: Dict[str, Any], fields: List[str]) -> Dict[str, Any]:
+        raise NotImplementedError
+
+
+class DeviceBackend(BodyBackend):
+    """真实松果 CAM：调用板上 harness_server 的 /tool/<name>。"""
+
+    _ROUTES = {
+        "ptz_goto": "ptz/goto",
+        "ptz_move": "ptz/move",
+        "camera_capture": "camera/capture",
+        "screen_show": "screen/show",
+        "speaker_speak": "speaker/speak",
+        "mic_listen": "mic/listen",
+        "gpio_write": "gpio/write",
+    }
+
+    def __init__(self, endpoint: str, token: str = "", timeout: float = 10.0,
+                 frames_dir: Optional[Path] = None):
+        if not endpoint:
+            raise ToolError("未配置设备 endpoint")
+        self.endpoint = endpoint.rstrip("/")
+        self.token = token
+        self.timeout = timeout
+        self.frames_dir = Path(frames_dir) if frames_dir else None
+
+    def _headers(self) -> Dict[str, str]:
+        headers = {"Content-Type": "application/json"}
+        if self.token:
+            headers["Authorization"] = "Bearer " + self.token
+        return headers
+
+    def _call(self, route: str, payload: Dict[str, Any]) -> Dict[str, Any]:
+        url = "%s/tool/%s" % (self.endpoint, route)
+        data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        req = urllib.request.Request(url, data=data, headers=self._headers(), method="POST")
+        try:
+            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+                raw = resp.read().decode("utf-8", "replace")
+        except urllib.error.HTTPError as e:
+            detail = ""
+            try:
+                detail = e.read().decode("utf-8", "replace")[:300]
+            except Exception:
+                pass
+            raise ToolError("设备 HTTP %s: %s" % (e.code, detail)) from e
+        except urllib.error.URLError as e:
+            raise ToolError("设备不可达: %s" % e.reason) from e
+        try:
+            result = json.loads(raw)
+        except json.JSONDecodeError as e:
+            raise ToolError("设备响应不是合法 JSON: %s" % raw[:200]) from e
+        if not isinstance(result, dict):
+            raise ToolError("设备响应应为 object")
+        if result.get("ok") is False:
+            raise ToolError("设备执行失败: %s" % result.get("error", "未知原因"))
+        return result
+
+    def _get(self, path: str) -> Dict[str, Any]:
+        req = urllib.request.Request(self.endpoint + path, headers=self._headers(), method="GET")
+        try:
+            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+                raw = resp.read().decode("utf-8", "replace")
+        except (urllib.error.HTTPError, urllib.error.URLError) as e:
+            raise ToolError("设备不可达: %s" % e) from e
+        try:
+            return json.loads(raw)
+        except json.JSONDecodeError as e:
+            raise ToolError("设备响应不是合法 JSON: %s" % raw[:200]) from e
+
+    def _download(self, url: str, frame_id: str) -> Path:
+        """把板上的关键帧拉到本地，视觉模型只认本地文件。"""
+        name = re.sub(r"[^A-Za-z0-9_.-]", "_", frame_id or url.rsplit("/", 1)[-1]) or "frame"
+        if not name.lower().endswith((".jpg", ".jpeg", ".png")):
+            name += ".jpg"
+        dest = self.frames_dir / name
+        req = urllib.request.Request(url, headers=self._headers(), method="GET")
+        try:
+            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+                dest.write_bytes(resp.read())
+        except (urllib.error.HTTPError, urllib.error.URLError, OSError) as e:
+            raise ToolError("关键帧下载失败 %s: %s" % (url, e)) from e
+        return dest
+
+    def check_precondition(self, name: str) -> bool:
+        if name == "cloud_online":
+            return True  # 云端可用性由 Agent 侧判断
+        try:
+            return bool(self._get("/health").get("ok"))
+        except ToolError:
+            return False
+
+    def ptz_goto(self, preset: str) -> Dict[str, Any]:
+        return self._call(self._ROUTES["ptz_goto"], {"preset": preset})
+
+    def ptz_move(self, yaw: float, pitch: float, speed: float = 1.0) -> Dict[str, Any]:
+        return self._call(self._ROUTES["ptz_move"], {"yaw": yaw, "pitch": pitch, "speed": speed})
+
+    def camera_capture(self, preset: Optional[str], burst: int = 1) -> Dict[str, Any]:
+        result = self._call(self._ROUTES["camera_capture"], {"preset": preset, "burst": burst})
+        if self.frames_dir is not None:
+            self.frames_dir.mkdir(parents=True, exist_ok=True)
+            for frame in result.get("frames") or []:
+                url = frame.get("path", "")
+                if url.startswith("http://") or url.startswith("https://"):
+                    frame["path"] = str(self._download(url, frame.get("id", "")))
+        return result
+
+    def screen_show(self, title: str, body: str, buttons: List[str]) -> Dict[str, Any]:
+        return self._call(self._ROUTES["screen_show"],
+                          {"title": title, "body": body, "buttons": buttons})
+
+    def speaker_speak(self, text: str) -> Dict[str, Any]:
+        return self._call(self._ROUTES["speaker_speak"], {"text": text})
+
+    def mic_listen(self, seconds: float) -> Dict[str, Any]:
+        return self._call(self._ROUTES["mic_listen"], {"seconds": seconds})
+
+    def gpio_write(self, pin: int, value: int) -> Dict[str, Any]:
+        return self._call(self._ROUTES["gpio_write"], {"pin": pin, "value": value})

@@ -1,0 +1,26 @@
+{
+  "llm": {
+    "backend": "openai_compat",
+    "base_url": "https://api.example.com/v1",
+    "api_key": "",
+    "model": "MiniCPM5-15B",
+    "vision_model": "MiniCPM-V-4.7",
+    "ocr_model": "MiniCPM-OCR",
+    "timeout": 60.0,
+    "max_retries": 2,
+    "temperature": 0.0
+  },
+  "device": {
+    "backend": "sim",
+    "endpoint": "http://192.168.1.50:8080",
+    "token": "",
+    "timeout": 10.0
+  },
+  "safety": {
+    "max_steps": 8,
+    "max_step_retries": 2,
+    "quiet_hours": "23:00-07:00",
+    "daily_call_budget": 200,
+    "upload_ratio_target": 0.01
+  }
+}

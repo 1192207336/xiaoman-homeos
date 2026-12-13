@@ -1,0 +1,182 @@
+"""板端契约测试：Agent 的 device 后端 ↔ firmware/harness_server 的 HTTP 协议。
+
+用 StubHAL 起一个真 HTTP 服务（不起真硬件），验证路由、鉴权、帧下载与端侧门控循环。
+
+运行：python -m unittest discover -s tests -v
+"""
+from __future__ import annotations
+
+import json
+import shutil
+import socket
+import sys
+import tempfile
+import threading
+import time
+import unittest
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from agent.config import Config  # noqa: E402
+from agent.tools.backends import DeviceBackend  # noqa: E402
+from agent.tools.builtin import build_registry  # noqa: E402
+from agent.tools.registry import ToolContext, ToolError  # noqa: E402
+from firmware.hal import HALNotReady, StubHAL  # noqa: E402
+from firmware.harness_server import Harness  # noqa: E402
+from firmware.main import run as edge_run  # noqa: E402
+
+
+def _free_port() -> int:
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    port = s.getsockname()[1]
+    s.close()
+    return port
+
+
+def _wait_ready(endpoint: str, timeout: float = 5.0) -> None:
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        try:
+            with urllib.request.urlopen(endpoint + "/health", timeout=1) as resp:
+                if json.loads(resp.read().decode("utf-8")).get("ok"):
+                    return
+        except (urllib.error.URLError, OSError, ValueError):
+            time.sleep(0.05)
+    raise RuntimeError("harness 没有在 %s 秒内就绪" % timeout)
+
+
+class DeviceContractTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = Path(tempfile.mkdtemp())
+        cls.port = _free_port()
+        cls.endpoint = "http://127.0.0.1:%d" % cls.port
+        cls.hal = StubHAL(cls.tmp / "board-frames", cls.endpoint)
+        cls.harness = Harness(cls.hal, host="127.0.0.1", port=cls.port)
+        cls.thread = threading.Thread(target=cls.harness.serve_forever, daemon=True)
+        cls.thread.start()
+        _wait_ready(cls.endpoint)
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def setUp(self):
+        self.frames_dir = self.tmp / "agent-frames"
+        self.backend = DeviceBackend(self.endpoint, frames_dir=self.frames_dir)
+        self.cfg = Config()
+        self.ctx = ToolContext(backend=self.backend, cloud=None, config=self.cfg)
+        self.registry = build_registry()
+
+    def test_body_tools_roundtrip(self):
+        self.assertEqual(self.registry.call("ptz.goto", {"preset": "door"}, self.ctx)["preset"], "door")
+        self.assertEqual(self.hal.preset, "door")
+
+        self.hal.utterance = "知道了"
+        heard = self.registry.call("mic.listen", {"seconds": 2}, self.ctx)
+        self.assertEqual(heard["text"], "知道了")
+
+        self.registry.call("speaker.speak", {"text": "巡检完成"}, self.ctx)
+        self.assertEqual(self.hal.speeches[-1], "巡检完成")
+
+        self.registry.call("screen.show", {"title": "小满", "body": "门口有快递"}, self.ctx)
+        self.assertEqual(self.hal.screens[-1]["title"], "小满")
+
+        self.registry.call("gpio.write", {"pin": 3, "value": 1}, self.ctx)
+        self.assertEqual(self.hal.gpio[3], 1)
+
+    def test_frames_downloaded_to_local_disk(self):
+        obs = self.registry.call("camera.capture", {"preset": "kitchen", "burst": 2}, self.ctx)
+        self.assertEqual(len(obs["frames"]), 2)
+        for frame in obs["frames"]:
+            self.assertFalse(frame["path"].startswith("http"), frame["path"])
+            path = Path(frame["path"])
+            self.assertTrue(path.exists(), path)
+            self.assertGreater(path.stat().st_size, 0)
+        try:
+            from PIL import Image
+        except ImportError:
+            return
+        with Image.open(obs["frames"][0]["path"]) as img:
+            self.assertEqual(img.size, (640, 480))
+
+    def test_precondition_uses_health(self):
+        self.assertTrue(self.backend.check_precondition("ptz_ready"))
+        self.assertTrue(self.backend.check_precondition("cloud_online"))
+
+    def test_device_failure_surfaces_as_tool_error(self):
+        self.hal.faults.add("ptz_stuck")
+        try:
+            with self.assertRaises(ToolError) as ctx:
+                self.registry.call("ptz.goto", {"preset": "table"}, self.ctx)
+            self.assertIn("云台", str(ctx.exception))
+        finally:
+            self.hal.faults.discard("ptz_stuck")
+
+    def test_unknown_route_and_bad_payload(self):
+        status, payload = self.harness.dispatch("POST", "/tool/lock/open", {}, b"{}")
+        self.assertEqual(status, 404)
+        self.assertFalse(payload["ok"])
+        status, payload = self.harness.dispatch("POST", "/tool/ptz/goto", {}, b"not json")
+        self.assertEqual(status, 400)
+
+    def test_token_is_enforced(self):
+        guarded = Harness(self.hal, token="s3cret")
+        status, _ = guarded.dispatch("POST", "/tool/ptz/goto", {}, b'{"preset": "door"}')
+        self.assertEqual(status, 401)
+        status, payload = guarded.dispatch("POST", "/tool/ptz/goto",
+                                           {"authorization": "Bearer s3cret"},
+                                           b'{"preset": "door"}')
+        self.assertEqual(status, 200)
+        self.assertTrue(payload["ok"])
+
+    def test_hal_not_ready_maps_to_501(self):
+        class MuteHAL(StubHAL):
+            def speaker_speak(self, text):
+                raise HALNotReady("板端语音合成未接入")
+
+        harness = Harness(MuteHAL(self.tmp / "mute", self.endpoint))
+        status, payload = harness.dispatch("POST", "/tool/speaker/speak", {},
+                                           '{"text": "hi"}'.encode("utf-8"))
+        self.assertEqual(status, 501)
+        self.assertIn("未接入", payload["error"])
+
+
+class EdgeLoopTest(unittest.TestCase):
+    def test_gate_triggers_and_spools_event(self):
+        tmp = Path(tempfile.mkdtemp())
+        try:
+            class MotionHAL(StubHAL):
+                def __init__(self, *args, **kwargs):
+                    super().__init__(*args, **kwargs)
+                    self.calls = 0
+                    self.sound = True  # 运动 + 声音事件两路命中才允许触发
+
+                def small_gray(self, w=32, h=24):
+                    self.calls += 1
+                    if self.calls <= 2:
+                        level = 100  # 静默帧
+                    else:
+                        level = 220 if self.calls % 2 else 240  # 画面持续变化
+                    return bytes([level] * (w * h)), None
+
+            hal = MotionHAL(tmp / "frames", "http://127.0.0.1:9")
+            stats = edge_run(hal, {"spool_dir": str(tmp / "spool"), "interval_s": 0.01,
+                                   "burst": 2}, seconds=0.3, log=lambda _msg: None)
+            self.assertGreaterEqual(stats["triggered"], 1)
+
+            lines = (tmp / "spool" / "events.jsonl").read_text(encoding="utf-8").splitlines()
+            self.assertGreaterEqual(len(lines), 1)
+            package = json.loads(lines[0])
+            self.assertEqual(len(package["frames"]), 2)
+            self.assertIn("motion", package["gate"]["reasons"])
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    unittest.main()

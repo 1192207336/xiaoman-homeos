@@ -1,0 +1,32 @@
+# 技能模板：仓库里存 YAML，运行时由 SkillStore 转成 JSON 版本化存储。
+# 载入方式：SkillStore.load_templates(Path("skills"))，随后过 validate_skill 才能注册。
+skill_id: night_check
+version: 1
+description: 每晚 22:00 检查门窗和燃气，异常时推送
+trigger:
+  type: schedule
+  cron: 0 22 * * *
+preconditions:
+  - cloud_online
+  - ptz_ready
+steps:
+  - tool: camera.capture
+    args: {preset: door, burst: 3}
+  - tool: vision.judge
+    args: {question: 门窗是否关闭, evidence: true}
+  - tool: camera.capture
+    args: {preset: kitchen, burst: 3}
+  - tool: vision.judge
+    args: {question: 燃气旋钮是否归位、灶上是否有火, evidence: true}
+  - tool: speaker.speak
+    args: {text: "检查完成：{{result}}", level: info}
+  - tool: notify.push
+    args: {level: warn, title: 小满巡检发现异常, body: "{{result}}"}
+    when: {from: vision.judge, field: abnormal, equals: true, any: true}
+success_criteria:
+  - 「门窗」有明确结论
+  - 「燃气」有明确结论
+fallback:
+  - retry_once
+  - notify_human
+source_text: 以后每晚 10 点检查门窗和燃气

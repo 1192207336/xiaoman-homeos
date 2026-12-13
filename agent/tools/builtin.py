@@ -1,0 +1,277 @@
+"""内置工具集：看、转、说、显示、听、IO + 云端理解 + 通知。
+
+动作白名单只有这四类：看（camera/vision/ocr）、转（ptz）、说（speaker/notify）、
+显示与听（screen/mic）。没有开锁、关阀之类会改变物理世界的工具。
+"""
+from __future__ import annotations
+
+import json
+import uuid
+from datetime import datetime
+from typing import Any, Dict, List
+
+from ..safety import in_quiet_hours
+from .registry import ToolContext, ToolRegistry, ToolSpec, ToolValidationError
+
+PRESETS = ["home", "door", "table", "kitchen", "living"]
+PRESET_LABELS = {
+    "home": "归位",
+    "door": "门口",
+    "table": "茶几",
+    "kitchen": "厨房",
+    "living": "客厅",
+}
+
+
+def _now(ctx: ToolContext) -> datetime:
+    return ctx.now() if ctx.now else datetime.now()
+
+
+def _iso(dt: datetime) -> str:
+    return dt.replace(microsecond=0).isoformat()
+
+
+# ---------------- 身体 ----------------
+def _ptz_goto(args: Dict[str, Any], ctx: ToolContext) -> Dict[str, Any]:
+    result = ctx.backend.ptz_goto(args["preset"])
+    return {
+        "preset": args["preset"],
+        "label": PRESET_LABELS.get(args["preset"], args["preset"]),
+        "yaw": result.get("yaw"),
+        "pitch": result.get("pitch"),
+        "elapsed_s": result.get("elapsed_s"),
+    }
+
+
+def _ptz_move(args: Dict[str, Any], ctx: ToolContext) -> Dict[str, Any]:
+    result = ctx.backend.ptz_move(args["yaw"], args["pitch"], args.get("speed", 1.0))
+    return {"yaw": result.get("yaw"), "pitch": result.get("pitch"), "elapsed_s": result.get("elapsed_s")}
+
+
+def _camera_capture(args: Dict[str, Any], ctx: ToolContext) -> Dict[str, Any]:
+    burst = args.get("burst", 1)
+    raw = ctx.backend.camera_capture(args.get("preset"), burst)
+    frames = []
+    for f in raw.get("frames", []):
+        fid = ctx.remember_frame(f)
+        frames.append({"id": fid, "path": f.get("path"), "preset": f.get("preset"),
+                       "ts": f.get("ts"), "w": f.get("w"), "h": f.get("h")})
+    if not frames:
+        return {"frames": [], "note": "未取到帧"}
+    ctx.last_frames = [f["id"] for f in frames]
+    return {"frames": frames, "preset": raw.get("preset"), "burst": len(frames)}
+
+
+def _screen_show(args: Dict[str, Any], ctx: ToolContext) -> Dict[str, Any]:
+    result = ctx.backend.screen_show(args["title"], args["body"], args.get("buttons", []))
+    return {"shown": True, "title": args["title"], "buttons": args.get("buttons", []),
+            "rendered": result.get("rendered", False)}
+
+
+def _speaker_speak(args: Dict[str, Any], ctx: ToolContext) -> Dict[str, Any]:
+    level = args.get("level", "info")
+    if level != "urgent" and in_quiet_hours(_now(ctx), ctx.config.safety.quiet_hours):
+        return {"spoken": False, "reason": "quiet_hours", "text": args["text"]}
+    ctx.backend.speaker_speak(args["text"])
+    return {"spoken": True, "text": args["text"], "level": level}
+
+
+def _mic_listen(args: Dict[str, Any], ctx: ToolContext) -> Dict[str, Any]:
+    result = ctx.backend.mic_listen(args["seconds"])
+    return {"text": result.get("text", ""), "seconds": args["seconds"],
+            "confidence": result.get("confidence", 0.0)}
+
+
+def _gpio_write(args: Dict[str, Any], ctx: ToolContext) -> Dict[str, Any]:
+    result = ctx.backend.gpio_write(args["pin"], args["value"])
+    return {"pin": args["pin"], "value": args["value"], "ok": result.get("ok", True)}
+
+
+# ---------------- 云端理解 ----------------
+def _vision_judge(args: Dict[str, Any], ctx: ToolContext) -> Dict[str, Any]:
+    frame_ids = args.get("frame_ids") or ctx.last_frames
+    if frame_ids:
+        frames = [ctx.frame(fid) for fid in frame_ids]
+    elif ctx.frames:
+        frames = [list(ctx.frames.values())[-1]]
+    else:
+        raise ToolValidationError("vision.judge 需要先 camera.capture 取帧")
+    result = ctx.cloud.vision_judge(args["question"], frames, args.get("evidence", True))
+    result.setdefault("frame_ids", [f["id"] for f in frames])
+    return result
+
+
+def _ocr_extract(args: Dict[str, Any], ctx: ToolContext) -> Dict[str, Any]:
+    frame_id = args.get("frame_id") or (ctx.last_frames[0] if ctx.last_frames else "")
+    if not frame_id:
+        raise ToolValidationError("ocr.extract 需要先 camera.capture 取帧")
+    frame = ctx.frame(frame_id)
+    result = ctx.cloud.ocr_extract(frame, args["fields"])
+    result.setdefault("frame_id", frame_id)
+    return result
+
+
+# ---------------- 通知 ----------------
+def _notify_push(args: Dict[str, Any], ctx: ToolContext) -> Dict[str, Any]:
+    record = {
+        "id": uuid.uuid4().hex[:8],
+        "ts": _iso(_now(ctx)),
+        "level": args["level"],
+        "title": args["title"],
+        "body": args["body"],
+        "evidence": args.get("evidence", []),
+    }
+    path = ctx.config.notify_log
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8") as fh:
+        fh.write(json.dumps(record, ensure_ascii=False) + "\n")
+    return {"pushed": True, "id": record["id"], "level": record["level"], "ts": record["ts"]}
+
+
+def build_registry() -> ToolRegistry:
+    reg = ToolRegistry()
+    reg.register(ToolSpec(
+        name="ptz.goto",
+        description="把云台转到预设机位（门口/茶几/厨房/客厅/归位），转到后即可拍照。",
+        parameters={
+            "type": "object",
+            "properties": {"preset": {"type": "string", "enum": PRESETS,
+                                      "description": "预设机位名"}},
+            "required": ["preset"],
+            "additionalProperties": False,
+        },
+        handler=_ptz_goto,
+    ))
+    reg.register(ToolSpec(
+        name="ptz.move",
+        description="按角度微调云台（度）。yaw 正向为右转，pitch 正向为抬头；受软限位约束。",
+        parameters={
+            "type": "object",
+            "properties": {
+                "yaw": {"type": "number", "minimum": -90, "maximum": 90},
+                "pitch": {"type": "number", "minimum": -45, "maximum": 45},
+                "speed": {"type": "number", "minimum": 0.1, "maximum": 1.0},
+            },
+            "required": ["yaw", "pitch"],
+            "additionalProperties": False,
+        },
+        handler=_ptz_move,
+    ))
+    reg.register(ToolSpec(
+        name="camera.capture",
+        description="在当前或指定机位拍 1–5 张关键帧，返回 frame_id 供 vision.judge / ocr.extract 使用。",
+        parameters={
+            "type": "object",
+            "properties": {
+                "preset": {"type": "string", "enum": PRESETS,
+                           "description": "缺省为当前机位；填写则先转过去再拍"},
+                "burst": {"type": "integer", "minimum": 1, "maximum": 5},
+            },
+            "additionalProperties": False,
+        },
+        handler=_camera_capture,
+    ))
+    reg.register(ToolSpec(
+        name="screen.show",
+        description="在 2.4 寸屏上显示状态卡，可带确认/取消按钮。",
+        parameters={
+            "type": "object",
+            "properties": {
+                "title": {"type": "string", "minLength": 1, "maxLength": 24},
+                "body": {"type": "string", "maxLength": 120},
+                "buttons": {"type": "array", "items": {"type": "string", "maxLength": 8},
+                            "maxItems": 3},
+            },
+            "required": ["title", "body"],
+            "additionalProperties": False,
+        },
+        handler=_screen_show,
+    ))
+    reg.register(ToolSpec(
+        name="speaker.speak",
+        description="用扬声器播报一句话。静默时段内除 urgent 外不播报。",
+        parameters={
+            "type": "object",
+            "properties": {
+                "text": {"type": "string", "minLength": 1, "maxLength": 200},
+                "level": {"type": "string", "enum": ["info", "warn", "urgent"]},
+            },
+            "required": ["text"],
+            "additionalProperties": False,
+        },
+        handler=_speaker_speak,
+    ))
+    reg.register(ToolSpec(
+        name="mic.listen",
+        description="听一段用户语音并转成文字，用于确认或补充指令。",
+        parameters={
+            "type": "object",
+            "properties": {"seconds": {"type": "number", "minimum": 0.5, "maximum": 10}},
+            "required": ["seconds"],
+            "additionalProperties": False,
+        },
+        handler=_mic_listen,
+    ))
+    reg.register(ToolSpec(
+        name="gpio.write",
+        description="写 PMOD IO 引脚（仅用于指示灯、蜂鸣器等低风险外设）。",
+        parameters={
+            "type": "object",
+            "properties": {
+                "pin": {"type": "integer", "minimum": 0, "maximum": 19},
+                "value": {"type": "integer", "enum": [0, 1]},
+            },
+            "required": ["pin", "value"],
+            "additionalProperties": False,
+        },
+        handler=_gpio_write,
+    ))
+    reg.register(ToolSpec(
+        name="vision.judge",
+        description="让视觉模型判断画面里的问题，必须给出证据区域；无证据不下结论。",
+        parameters={
+            "type": "object",
+            "properties": {
+                "question": {"type": "string", "minLength": 2, "maxLength": 200},
+                "frame_ids": {"type": "array", "items": {"type": "string"}, "maxItems": 5},
+                "evidence": {"type": "boolean"},
+            },
+            "required": ["question"],
+            "additionalProperties": False,
+        },
+        handler=_vision_judge,
+        category="cloud",
+    ))
+    reg.register(ToolSpec(
+        name="ocr.extract",
+        description="从关键帧里抽取票据/药盒/说明书字段，入库前脱敏。",
+        parameters={
+            "type": "object",
+            "properties": {
+                "frame_id": {"type": "string", "description": "缺省取最近一次拍摄的首帧"},
+                "fields": {"type": "array", "items": {"type": "string"}, "minItems": 1, "maxItems": 8},
+            },
+            "required": ["fields"],
+            "additionalProperties": False,
+        },
+        handler=_ocr_extract,
+        category="cloud",
+    ))
+    reg.register(ToolSpec(
+        name="notify.push",
+        description="向用户推送通知。human_confirm 表示需要人工确认。",
+        parameters={
+            "type": "object",
+            "properties": {
+                "level": {"type": "string", "enum": ["info", "warn", "urgent", "human_confirm"]},
+                "title": {"type": "string", "minLength": 1, "maxLength": 40},
+                "body": {"type": "string", "minLength": 1, "maxLength": 300},
+                "evidence": {"type": "array", "items": {"type": "string"}, "maxItems": 5},
+            },
+            "required": ["level", "title", "body"],
+            "additionalProperties": False,
+        },
+        handler=_notify_push,
+        category="notify",
+    ))
+    return reg

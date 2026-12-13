@@ -1,0 +1,463 @@
+"""四个演示场景端到端跑通。
+
+不依赖开发板，也不依赖 API key：身体用模拟器，云端理解用带像素校验的替身，
+规划用脚本化后端。场景里的结论都来自合成帧与事件库，不是写死的文本。
+"""
+from __future__ import annotations
+
+import json
+import shutil
+import time
+from datetime import datetime, timedelta
+from pathlib import Path
+from typing import Any, Callable, Dict, List, Optional
+
+from agent.config import ROOT, Config
+from agent.console import utf8_stdio
+from agent.llm.scripted import ScriptedClient
+from agent.memory import EventStore
+from agent.planner import Planner, RunRecord
+from agent.qa import answer
+from agent.review import apply_run
+from agent.skills import SkillStore
+from agent.teach import describe, propose_skill, register
+from agent.tools.builtin import build_registry
+from firmware.gating import Gate
+
+from . import camera
+from .backends import SimBackend, SimCloud
+from .world import SimObject, World
+
+DEMO_DIR = ROOT / "demo"
+FRAMES_DIR = DEMO_DIR / "frames"
+
+# ---------------- 场景脚本（替代大模型逐步决策） ----------------
+PATROL_SCRIPT = [
+    {"name": "camera.capture", "arguments": {"preset": "door", "burst": 3}, "say": "先看门口"},
+    {"name": "vision.judge", "arguments": {"question": "门口是否有快递", "evidence": True}},
+    {"name": "ocr.extract", "arguments": {"fields": ["快递单号", "收件人", "手机", "地址"]}},
+    {"name": "camera.capture", "arguments": {"preset": "table", "burst": 3}, "say": "再看茶几"},
+    {"name": "vision.judge", "arguments": {"question": "水杯是否已收起", "evidence": True}},
+    {"name": "camera.capture", "arguments": {"preset": "kitchen", "burst": 3}, "say": "最后看厨房"},
+    {"name": "vision.judge", "arguments": {"question": "燃气旋钮是否归位、灶上是否有火", "evidence": True}},
+    {"name": "speaker.speak", "arguments": {"text": "出门巡检完成：{{result}}", "level": "info"}},
+]
+
+ALARM_SCRIPT = [
+    {"name": "camera.capture", "arguments": {"preset": "door", "burst": 3}},
+    {"name": "vision.judge", "arguments": {"question": "门口是否有陌生人", "evidence": True}},
+    {"name": "speaker.speak", "arguments": {"text": "注意：{{result}}", "level": "warn"}},
+    {"name": "notify.push", "arguments": {"level": "urgent", "title": "陌生人进门",
+                                          "body": "{{result}}", "evidence": ["{{frame0}}"]}},
+    {"name": "mic.listen", "arguments": {"seconds": 2}},
+    {"name": "speaker.speak", "arguments": {"text": "收到，已记录。", "level": "info"}},
+]
+
+RECALL_CONFIRM_SCRIPT = [
+    {"name": "camera.capture", "arguments": {"preset": "living", "burst": 3}},
+    {"name": "vision.judge", "arguments": {"question": "护照是否在画面中", "evidence": True}},
+    {"name": "speaker.speak", "arguments": {"text": "刚确认：{{result}}", "level": "info"}},
+]
+
+PASSPORT_SCRIPT = [
+    {"name": "camera.capture", "arguments": {"preset": "living", "burst": 3}},
+    {"name": "vision.judge", "arguments": {"question": "护照是否在画面中", "evidence": True}},
+]
+
+
+class Ctx:
+    """一次演示共享的运行上下文。"""
+
+    def __init__(self) -> None:
+        self.config = Config()
+        self.config.data_dir = ROOT / "data"
+        self.config.ensure_dirs()
+        self.registry = build_registry()
+        self.memory = EventStore(self.config.db_path)
+        self.store = SkillStore(self.config.skills_dir)
+        self.world = World().default_home()
+        self.backend = SimBackend(self.world, FRAMES_DIR)
+        self.cloud = SimCloud(self.world)
+        self.checks: List[Dict[str, Any]] = []
+        self.sections: List[Dict[str, Any]] = []
+
+    def planner(self, script: List[Dict[str, Any]], now: datetime,
+                final: str = "任务完成，结论已入库。") -> Planner:
+        llm = ScriptedClient.from_script(script, final=final)
+        return Planner(llm, self.registry, self.config, memory=self.memory,
+                       skill_store=self.store, now_fn=lambda: now,
+                       backend=self.backend, cloud=self.cloud)
+
+    def check(self, name: str, ok: bool, detail: str = "") -> None:
+        self.checks.append({"name": name, "ok": bool(ok), "detail": detail})
+
+    def section(self, title: str, body: Dict[str, Any]) -> None:
+        self.sections.append({"title": title, "body": body})
+
+
+def _to_small_gray(image) -> bytes:
+    small = image.convert("L").resize((32, 24))
+    return bytes(small.getdata())
+
+
+def _lines(record: RunRecord) -> List[str]:
+    out = []
+    for s in record.steps:
+        if s.ok:
+            obs = s.observation or {}
+            summary = obs.get("conclusion") or obs.get("text") or obs.get("preset") or ""
+            out.append("  %-16s %s" % (s.tool, summary))
+        else:
+            out.append("  %-16s 失败：%s" % (s.tool, s.error))
+    return out
+
+
+# ---------------- 场景 1：出门巡检 ----------------
+def scenario_patrol(ctx: Ctx) -> Dict[str, Any]:
+    now = datetime(2026, 12, 13, 8, 30)
+    ctx.world.default_home()
+    before = len(ctx.memory.all(500))
+    record = ctx.planner(PATROL_SCRIPT, now).run("我出门了，帮我看一圈", trigger="voice")
+    after = ctx.memory.all(500)
+    new_events = after[:len(after) - before]
+
+    spoken = ctx.world.speeches[-1] if ctx.world.speeches else ""
+    ocr_step = next((s for s in record.steps if s.tool == "ocr.extract" and s.ok), None)
+    ocr_fields = (ocr_step.observation or {}).get("fields", {}) if ocr_step else {}
+
+    # 重复执行稳定性：同一世界再跑一遍，结论应一致
+    record2 = ctx.planner(PATROL_SCRIPT, now + timedelta(minutes=1)).run("我出门了，帮我看一圈")
+    conclusions_1 = [s.observation.get("conclusion") for s in record.steps
+                     if s.tool == "vision.judge" and s.ok]
+    conclusions_2 = [s.observation.get("conclusion") for s in record2.steps
+                     if s.tool == "vision.judge" and s.ok]
+
+    ctx.check("事件库新增 3 条含关键帧与时间戳的事件", len(new_events) == 3,
+              "实际 %d 条" % len(new_events))
+    ctx.check("关键帧与证据区域落盘", all(e.frame_path and e.bbox for e in new_events),
+              "; ".join("%s bbox=%s" % (e.room, e.bbox) for e in new_events))
+    ctx.check("播报包含水杯与快递", "水杯" in spoken and "快递" in spoken, spoken)
+    ctx.check("OCR 字段已脱敏", bool(ocr_fields) and "*" in json.dumps(ocr_fields, ensure_ascii=False),
+              json.dumps(ocr_fields, ensure_ascii=False))
+    ctx.check("云台按门口→茶几→厨房转动", [m["preset"] for m in ctx.world.moves[-3:]] ==
+              ["door", "table", "kitchen"], str([m["preset"] for m in ctx.world.moves[-3:]]))
+    ctx.check("重复执行结论一致", conclusions_1 == conclusions_2 and len(conclusions_1) == 3,
+              "；".join(conclusions_1))
+
+    body = {
+        "输入": "「我出门了，帮我看一圈」",
+        "步骤": _lines(record),
+        "播报": spoken,
+        "新增事件": [{"ts": e.ts, "room": e.room, "summary": e.summary, "confidence": e.confidence}
+                 for e in new_events],
+        "OCR": ocr_fields,
+        "status": record.status,
+    }
+    ctx.section("场景 1 · 出门巡检", body)
+    return body
+
+
+# ---------------- 场景 2：教一次技能 ----------------
+def scenario_teach(ctx: Ctx) -> Dict[str, Any]:
+    ctx.world.default_home()
+    teach_now = datetime(2026, 12, 13, 21, 50)
+    text = "以后每晚 10 点检查门窗和燃气"
+    skill = propose_skill(text, ctx.registry, ctx.store, now=teach_now)
+    recap = describe(skill)
+    registered = register(skill, ctx.store, ctx.registry, confirmed=True,
+                          max_steps=ctx.config.safety.max_steps,
+                          quiet_hours=ctx.config.safety.quiet_hours, now=teach_now)
+
+    # 第一次到点执行：燃气旋钮被箱子挡住，单次拍摄看不清
+    ctx.world.occlude("gas", "kitchen", True)
+    run1_now = datetime(2026, 12, 13, 22, 0)
+    rec1 = ctx.planner([], run1_now).run_skill(registered)
+    it1 = apply_run(registered, rec1, ctx.store, ctx.registry, run1_now)
+
+    v2 = ctx.store.load(registered.skill_id)
+    diff = v2.diff(registered)
+
+    # 次日同一时刻执行修订后的版本：二次确认时遮挡已挪开
+    run2_now = datetime(2026, 12, 14, 22, 0)
+    rec2 = ctx.planner([], run2_now).run_skill(v2)
+    it2 = apply_run(v2, rec2, ctx.store, ctx.registry, run2_now)
+
+    ctx.check("一句话固化为结构化技能", registered is not None and len(registered.steps) == 6,
+              "skill_id=%s v%d steps=%d" % (registered.skill_id, registered.version, len(registered.steps)))
+    ctx.check("触发解析为每晚 22:00", registered.trigger.get("cron") == "0 22 * * *",
+              json.dumps(registered.trigger, ensure_ascii=False))
+    ctx.check("首次执行后自评并升版", it1["upgraded"] and it1["version"] == 2,
+              "eval=%s diff=%s" % (it1["eval"]["status"], " | ".join(it1.get("diff", []))))
+    ctx.check("旧版保留可回滚", set(ctx.store.versions(registered.skill_id)) >= {1, 2},
+              "版本 %s" % ctx.store.versions(registered.skill_id))
+    ctx.check("修订后第二次执行成功", it2["eval"]["status"] == "success",
+              "eval=%s reason=%s" % (it2["eval"]["status"], it2["eval"]["reason"]))
+    ctx.check("两次执行日志可查", (ctx.config.runs_dir / ("%s.json" % rec1.run_id)).exists()
+              and (ctx.config.runs_dir / ("%s.json" % rec2.run_id)).exists(),
+              "%s, %s" % (rec1.run_id, rec2.run_id))
+
+    body = {
+        "输入": "「%s」" % text,
+        "复述确认": recap,
+        "技能 v1": registered.to_dict(),
+        "首次执行": {"now": run1_now.isoformat(), "status": rec1.status, "步骤": _lines(rec1),
+                 "自评": it1["eval"], "补丁": it1.get("patch_notes", "")},
+        "v1 → v2 diff": diff,
+        "次日执行": {"now": run2_now.isoformat(), "status": rec2.status, "步骤": _lines(rec2),
+                 "自评": it2["eval"]},
+    }
+    ctx.section("场景 2 · 教一次技能", body)
+    return body
+
+
+# ---------------- 场景 3：异常告警 ----------------
+def scenario_alarm(ctx: Ctx) -> Dict[str, Any]:
+    now = datetime(2026, 12, 13, 19, 0)
+    ctx.world.default_home()
+    ctx.world.speeches = []
+    ctx.world.moves = []
+    ctx.world.say("知道了")
+
+    # 端侧门控：先给两帧无人的画面，再给两帧有人的画面
+    gate = Gate()
+    empty_a, _ = camera.render(ctx.world, "door", 0)
+    empty_b, _ = camera.render(ctx.world, "door", 1)
+    gate.update(_to_small_gray(empty_a), now_s=0.0)
+    idle = gate.update(_to_small_gray(empty_b), now_s=1.0)
+
+    person = ctx.world.add(SimObject(
+        kind="person", label="PERSON", preset="door",
+        bbox=(0.36, 0.18, 0.20, 0.60), color=(150, 70, 70),
+        status_text="有陌生人进门", entity="陌生人", abnormal=True,
+    ))
+    hit_a, _ = camera.render(ctx.world, "door", 2)
+    person.bbox = (0.56, 0.18, 0.20, 0.60)  # 人往屋里走了几步，帧差应持续存在
+    hit_b, _ = camera.render(ctx.world, "door", 3)
+    g1 = gate.update(_to_small_gray(hit_a), model_conf=0.72, sound_event=True, now_s=2.0)
+    g2 = gate.update(_to_small_gray(hit_b), model_conf=0.72, now_s=3.0)
+
+    t0 = time.perf_counter()
+    record = ctx.planner(ALARM_SCRIPT, now).run("门口疑似有人闯入，请复核并告警", trigger="event")
+    latency = time.perf_counter() - t0
+
+    notify = next((s for s in record.steps if s.tool == "notify.push" and s.ok), None)
+    listened = next((s for s in record.steps if s.tool == "mic.listen" and s.ok), None)
+    judge = next((s for s in record.steps if s.tool == "vision.judge" and s.ok), None)
+    evidence = (judge.observation or {}).get("evidence", []) if judge else []
+
+    ctx.check("无人时门控不触发", not idle["trigger"], "score=%.3f" % idle["score"])
+    ctx.check("有人时门控触发上传", g2["trigger"], "score=%.3f reasons=%s" % (g2["score"], g2["reasons"]))
+    ctx.check("复核结论带已校验的证据区域", bool(evidence) and all(e["verified"] for e in evidence),
+              json.dumps(evidence, ensure_ascii=False))
+    ctx.check("按 urgent 分级推送", notify is not None and (notify.observation or {}).get("level") == "urgent",
+              json.dumps((notify.observation or {}) if notify else {}, ensure_ascii=False))
+    ctx.check("语音「知道了」闭环", listened is not None
+              and (listened.observation or {}).get("text") == "知道了",
+              json.dumps((listened.observation or {}) if listened else {}, ensure_ascii=False))
+
+    body = {
+        "输入": "端侧门控事件（门口出现人形 + 声音事件）",
+        "门控": {"空闲帧": idle, "命中帧": [g1, g2], "统计": gate.stats()},
+        "步骤": _lines(record),
+        "证据": evidence,
+        "告警延迟": "%.3f s（模拟环境墙钟耗时，真实设备需板测）" % latency,
+        "通知": (notify.observation or {}) if notify else {},
+        "语音": (listened.observation or {}) if listened else {},
+    }
+    ctx.section("场景 3 · 异常告警", body)
+    return body
+
+
+# ---------------- 场景 4：语音回溯 ----------------
+def scenario_recall(ctx: Ctx) -> Dict[str, Any]:
+    ctx.world.default_home()
+    ctx.world.add(SimObject(
+        kind="document", label="PASSPORT", preset="living",
+        bbox=(0.48, 0.34, 0.12, 0.17), color=(160, 60, 60),
+        status_text="护照在客厅书架上", entity="护照",
+    ))
+    # 昨天傍晚见过护照
+    seen_now = datetime(2026, 12, 12, 18, 40)
+    ctx.planner(PASSPORT_SCRIPT, seen_now).run("记录一下客厅", trigger="schedule")
+
+    now = datetime(2026, 12, 13, 20, 10)
+    question = "我护照放哪了"
+    result = answer(question, ctx.memory, llm=None, now=now, top_k=3)
+    card = result["cards"][0] if result["cards"] else {}
+
+    ctx.world.say("好啊")
+    record = ctx.planner(RECALL_CONFIRM_SCRIPT, now).run("用户同意后转到客厅确认护照位置",
+                                                        trigger="voice")
+
+    ctx.check("实体命中并定位到最后一次检出", result["entity"] == "护照"
+              and card.get("room") == "living", "entity=%s room=%s" % (result["entity"], card.get("room")))
+    ctx.check("回答含时间、房间、置信度", all(k in result["answer"] for k in ("2026-12-12", "客厅", "0.9")),
+              result["answer"])
+    ctx.check("附证据卡", len(result["cards"]) >= 1,
+              json.dumps(result["cards"], ensure_ascii=False))
+    judges = [s for s in record.steps if s.tool == "vision.judge" and s.ok]
+    confirmed = (judges[-1].observation or {}).get("conclusion", "") if judges else ""
+    ctx.check("云台转向拍照确认", bool(judges) and "护照" in confirmed, confirmed)
+
+    body = {
+        "输入": "「%s」" % question,
+        "检索": {"实体": result["entity"], "时间解析": "无时间词 → 取最近一次检出"},
+        "回答": result["answer"],
+        "证据卡": result["cards"],
+        "确认动作": _lines(record),
+    }
+    ctx.section("场景 4 · 语音回溯", body)
+    return body
+
+
+# ---------------- 边界与降级自检 ----------------
+def scenario_guardrails(ctx: Ctx) -> Dict[str, Any]:
+    """安全约束与失败降级的证据：白名单、参数、步数、静默时段、故障降级、连续失败。"""
+    from agent.skills import validate_skill
+    from agent.teach import propose_skill, register
+    from agent.tools.registry import ToolContext, ToolValidationError
+
+    now = datetime(2026, 12, 13, 23, 30)
+    ctx.world.default_home()
+    ctx.world.speeches = []
+    tctx = ToolContext(backend=ctx.backend, cloud=ctx.cloud, config=ctx.config, now=lambda: now)
+
+    # 1) 白名单外的工具
+    try:
+        ctx.registry.call("lock.open", {"door": "front"}, tctx)
+        whitelist_ok, whitelist_detail = False, "竟然调用成功了"
+    except ToolValidationError as e:
+        whitelist_ok, whitelist_detail = True, str(e)[:80]
+
+    # 2) 参数越界
+    try:
+        ctx.registry.call("camera.capture", {"burst": 99}, tctx)
+        args_ok, args_detail = False, "竟然通过了"
+    except ToolValidationError as e:
+        args_ok, args_detail = True, str(e)[:80]
+
+    # 3) 静默时段不主动播报
+    quiet = ctx.registry.call("speaker.speak", {"text": "夜间例行播报", "level": "info"}, tctx)
+    urgent = ctx.registry.call("speaker.speak", {"text": "紧急告警", "level": "urgent"}, tctx)
+    quiet_ok = (quiet.get("spoken") is False and quiet.get("reason") == "quiet_hours"
+                and urgent.get("spoken") is True)
+
+    # 4) 步数上限：给 9 步脚本
+    long_script = [{"name": "camera.capture", "arguments": {"preset": "door", "burst": 1}}] * 9
+    over = ctx.planner(long_script, now).run("测试步数上限")
+    steps_ok = over.status == "partial" and "步数上限" in over.failure_reason
+
+    # 5) 云台故障 → 降级为人工确认（用独立技能，不污染 night_check 的统计）
+    probe = propose_skill("每天早上 8 点检查门窗", ctx.registry, ctx.store, now=now)
+    probe = register(probe, ctx.store, ctx.registry, confirmed=True,
+                     max_steps=ctx.config.safety.max_steps,
+                     quiet_hours=ctx.config.safety.quiet_hours, now=now)
+    ctx.world.fault("ptz_stuck")
+    broken = ctx.planner([], now).run_skill(probe)
+    notify_log = ctx.config.notify_log
+    human_confirm = 0
+    if notify_log.exists():
+        human_confirm = sum(1 for line in notify_log.read_text(encoding="utf-8").splitlines()
+                            if '"human_confirm"' in line)
+    degrade_ok = broken.status == "degraded" and human_confirm > 0
+
+    # 6) 连续两次失败 → 技能标记需人工确认
+    it1 = apply_run(probe, broken, ctx.store, ctx.registry, now)
+    broken2 = ctx.planner([], now + timedelta(minutes=1)).run_skill(ctx.store.load(probe.skill_id))
+    it2 = apply_run(ctx.store.load(probe.skill_id), broken2, ctx.store, ctx.registry, now)
+    needs_human = bool(ctx.store.load(probe.skill_id).stats.get("needs_human_confirm"))
+
+    ctx.world.clear_fault("ptz_stuck")
+
+    # 7) 静态校验拦下落在静默时段的定时播报技能
+    late = propose_skill("每天晚上 11 点半检查门窗", ctx.registry, ctx.store, now=now)
+    problems = validate_skill(late, ctx.registry, ctx.config.safety.max_steps,
+                              ctx.config.safety.quiet_hours)
+    static_ok = any("静默时段" in p for p in problems)
+
+    ctx.check("白名单外的工具被拒绝", whitelist_ok, whitelist_detail)
+    ctx.check("越界参数被拒绝", args_ok, args_detail)
+    ctx.check("静默时段不播报（urgent 除外）", quiet_ok,
+              "info=%s urgent=%s" % (quiet.get("reason"), urgent.get("spoken")))
+    ctx.check("步数超过 8 步被截断并记原因", steps_ok, "%s / %s" % (over.status, over.failure_reason))
+    ctx.check("云台故障时降级为人工确认", degrade_ok,
+              "status=%s human_confirm 通知 %d 条" % (broken.status, human_confirm))
+    ctx.check("连续两次失败标记需人工确认", needs_human,
+              "%s v%d needs_human_confirm=%s" % (probe.skill_id,
+                                              ctx.store.load(probe.skill_id).version, needs_human))
+    ctx.check("静态校验拦下静默时段冲突的技能", static_ok, "；".join(problems)[:120])
+
+    body = {
+        "白名单": whitelist_detail,
+        "参数校验": args_detail,
+        "静默时段": {"info": quiet, "urgent": urgent},
+        "步数上限": {"status": over.status, "reason": over.failure_reason},
+        "故障降级": {"status": broken.status, "reason": broken.failure_reason,
+                 "人工确认通知数": human_confirm},
+        "连续失败": {"第一次": it1["eval"], "第二次": it2["eval"], "需人工确认": needs_human},
+        "静态校验": problems,
+    }
+    ctx.section("边界与降级自检", body)
+    return body
+
+
+# ---------------- 报告 ----------------
+def _write_report(ctx: Ctx, started: datetime, elapsed: float) -> Path:
+    DEMO_DIR.mkdir(parents=True, exist_ok=True)
+    passed = sum(1 for c in ctx.checks if c["ok"])
+    lines = [
+        "# 小满 · 四场景演示报告",
+        "",
+        "- 生成时间：%s" % started.replace(microsecond=0).isoformat(),
+        "- 耗时：%.2f s" % elapsed,
+        "- 验收：%d / %d 通过" % (passed, len(ctx.checks)),
+        "- 身体：模拟器（合成帧，带像素校验）；大脑：脚本化后端；**未接开发板与真实 API**",
+        "",
+        "## 验收清单",
+        "",
+        "| 结果 | 检查项 | 实测 |",
+        "| --- | --- | --- |",
+    ]
+    for c in ctx.checks:
+        lines.append("| %s | %s | %s |" % ("PASS" if c["ok"] else "FAIL", c["name"],
+                                          c["detail"].replace("|", "/")))
+    for sec in ctx.sections:
+        lines += ["", "## %s" % sec["title"], "", "```json",
+                  json.dumps(sec["body"], ensure_ascii=False, indent=2), "```"]
+    path = DEMO_DIR / ("report-%s.md" % started.strftime("%Y%m%d-%H%M%S"))
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return path
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    utf8_stdio()
+    started = datetime.now()
+    t0 = time.perf_counter()
+    if FRAMES_DIR.exists():
+        shutil.rmtree(FRAMES_DIR)
+    if (ROOT / "data").exists():
+        shutil.rmtree(ROOT / "data")
+    FRAMES_DIR.mkdir(parents=True, exist_ok=True)
+
+    ctx = Ctx()
+    scenario_patrol(ctx)
+    scenario_teach(ctx)
+    scenario_alarm(ctx)
+    scenario_recall(ctx)
+    scenario_guardrails(ctx)
+    elapsed = time.perf_counter() - t0
+
+    report = _write_report(ctx, started, elapsed)
+    passed = sum(1 for c in ctx.checks if c["ok"])
+    print("验收 %d / %d 通过，耗时 %.2f s" % (passed, len(ctx.checks), elapsed))
+    for c in ctx.checks:
+        print("  [%s] %s —— %s" % ("PASS" if c["ok"] else "FAIL", c["name"], c["detail"][:120]))
+    print("报告：%s" % report)
+    print("关键帧：%s" % FRAMES_DIR)
+    print("运行日志：%s" % ctx.config.runs_dir)
+    ctx.memory.close()
+    return 0 if passed == len(ctx.checks) else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
