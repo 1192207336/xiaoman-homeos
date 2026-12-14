@@ -11,7 +11,7 @@ from datetime import datetime
 from typing import Any, Dict, List, Optional, Tuple
 
 from .skills import Skill, SkillStore, validate_skill
-from .tools.builtin import PRESET_LABELS
+from .tools.builtin import LAMP_LABELS, PRESET_LABELS
 from .tools.registry import ToolRegistry
 
 # (关键词, 机位, 检查问题, 实体, id 片段)
@@ -27,6 +27,36 @@ _OBJECTS: List[Tuple[List[str], str, str, str, str]] = [
 _CN_NUM = {"零": 0, "一": 1, "二": 2, "两": 2, "三": 3, "四": 4, "五": 5, "六": 6,
            "七": 7, "八": 8, "九": 9, "十": 10, "十一": 11, "十二": 12}
 _WEEKDAYS = {"一": 1, "二": 2, "三": 3, "四": 4, "五": 5, "六": 6, "日": 0, "天": 0}
+
+# (关键词, 灯位, 中文名)
+_LIGHTS: List[Tuple[List[str], str, str]] = [
+    (["吸顶灯", "顶灯", "客厅灯", "大灯"], "ceiling", "吸顶灯"),
+    (["台灯", "书桌灯"], "desk", "台灯"),
+    (["落地灯"], "floor", "落地灯"),
+    (["全屋灯", "所有灯", "全部灯", "灯"], "all", "全屋灯"),
+]
+_LIGHT_STATES = [("blink", ("闪",)), ("off", ("关掉", "熄灭", "关了")), ("on", ("开", "亮", "点亮"))]
+
+
+def parse_light(text: str) -> Optional[Tuple[str, str]]:
+    """「有异常就闪吸顶灯」→ ("ceiling", "blink")；没提到灯的反应返回 None。
+
+    只认「……就/则/后 + 灯」这种反应句式：灯是小满唯一能改变环境的动作，
+    必须挂在条件上，不接受「帮我把灯打开」这类直接控制。
+    """
+    if not re.search(r"(就|则|后|时)\D{0,4}(开|亮|闪|关|熄)", text):
+        return None
+    state = None
+    for candidate, verbs in _LIGHT_STATES:
+        if any(v in text for v in verbs):
+            state = candidate
+            break
+    if state is None:
+        return None
+    for keywords, lamp, _label in _LIGHTS:
+        if any(k in text for k in keywords):
+            return lamp, state
+    return "all", state
 
 
 def _cn_to_int(token: str) -> Optional[int]:
@@ -145,6 +175,12 @@ def propose_skill(text: str, registry: ToolRegistry, store: Optional[SkillStore]
         steps.append({"tool": "vision.judge", "args": {"question": question, "evidence": True}})
         criteria.append("「%s」有明确结论" % entity)
 
+    light = parse_light(text)
+    if light:
+        # 灯挂在「看到异常」这个条件上，顺序是：先亮灯提醒，再播报，再推送
+        steps.append({"tool": "lamp.set", "args": {"lamp": light[0], "state": light[1]},
+                      "when": {"from": "vision.judge", "field": "abnormal", "equals": True, "any": True}})
+
     steps.append({"tool": "speaker.speak",
                   "args": {"text": "检查完成：{{result}}", "level": "info"}})
     steps.append({"tool": "notify.push",
@@ -225,8 +261,16 @@ def describe(skill: Skill) -> str:
     views = list(dict.fromkeys(views)) or ["当前机位"]
     questions = [s["args"]["question"] for s in skill.steps
                  if s.get("tool") == "vision.judge" and "question" in (s.get("args") or {})]
-    tail = "；发现异常会推送给你" if any(s.get("tool") == "notify.push" for s in skill.steps) else ""
-    return "我学会了「%s」：%s依次查看%s，检查%s，完成后播报%s。确认吗？" % (
+    lights = [s["args"] for s in skill.steps if s.get("tool") == "lamp.set"]
+    reacts = []
+    if lights:
+        verb = {"on": "打开", "off": "关掉", "blink": "闪烁"}
+        reacts.append("先%s" % "、".join("%s%s" % (LAMP_LABELS.get(a["lamp"], a["lamp"]),
+                                                 verb[a["state"]]) for a in lights))
+    if any(s.get("tool") == "notify.push" for s in skill.steps):
+        reacts.append("再推送给你")
+    tail = "；发现异常" + "、".join(reacts) if reacts else ""
+    return "我学会了「%s」：%s 依次查看%s，检查%s，完成后播报%s。确认吗？" % (
         skill.skill_id, when, "、".join(views), "、".join(questions) or "有无异常", tail)
 
 

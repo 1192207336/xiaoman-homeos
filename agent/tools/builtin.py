@@ -1,7 +1,10 @@
-"""内置工具集：看、转、说、显示、听、IO + 云端理解 + 通知。
+"""内置工具集：看、转、说、显示、听、IO + 云端理解 + 通知 + 灯光。
 
-动作白名单只有这四类：看（camera/vision/ocr）、转（ptz）、说（speaker/notify）、
-显示与听（screen/mic）。没有开锁、关阀之类会改变物理世界的工具。
+动作白名单五类：**看**（camera/vision/ocr）、**转**（ptz）、**说**（speaker/notify）、
+**显示与听**（screen/mic/gpio）、**灯**（lamp.set）。前四类只感知不改变环境；
+灯光放行是因为官方方向要求「联动已有设备」，且它可逆、无伤害风险——
+只接受预设灯位与开/关/闪三种状态，不接受亮度、颜色与任意场景。
+开锁、关阀这类动作根本不注册，因此不存在被诱导调用的路径。
 """
 from __future__ import annotations
 
@@ -21,6 +24,10 @@ PRESET_LABELS = {
     "kitchen": "厨房",
     "living": "客厅",
 }
+
+LAMPS = ["ceiling", "desk", "floor", "all"]
+LAMP_LABELS = {"ceiling": "吸顶灯", "desk": "台灯", "floor": "落地灯", "all": "全屋灯"}
+LAMP_STATES = ["on", "off", "blink"]
 
 
 def _now(ctx: ToolContext) -> datetime:
@@ -85,6 +92,13 @@ def _mic_listen(args: Dict[str, Any], ctx: ToolContext) -> Dict[str, Any]:
 def _gpio_write(args: Dict[str, Any], ctx: ToolContext) -> Dict[str, Any]:
     result = ctx.backend.gpio_write(args["pin"], args["value"])
     return {"pin": args["pin"], "value": args["value"], "ok": result.get("ok", True)}
+
+
+def _lamp_set(args: Dict[str, Any], ctx: ToolContext) -> Dict[str, Any]:
+    result = ctx.backend.lamp_set(args["lamp"], args["state"])
+    return {"lamp": args["lamp"], "label": LAMP_LABELS.get(args["lamp"], args["lamp"]),
+            "state": args["state"], "applied": result.get("applied", True),
+            "reason": result.get("reason", "")}
 
 
 # ---------------- 云端理解 ----------------
@@ -225,6 +239,22 @@ def build_registry() -> ToolRegistry:
             "additionalProperties": False,
         },
         handler=_gpio_write,
+    ))
+    reg.register(ToolSpec(
+        name="lamp.set",
+        description="把预设灯位设为开 / 关 / 闪烁，用于「看到异常后亮灯提醒」这类可逆的低风险物理动作。"
+                    "只接受固定灯位与三种状态，不能调亮度与颜色。",
+        parameters={
+            "type": "object",
+            "properties": {
+                "lamp": {"type": "string", "enum": LAMPS, "description": "灯位"},
+                "state": {"type": "string", "enum": LAMP_STATES,
+                          "description": "on 常亮 / off 关闭 / blink 闪烁三下用于提醒"},
+            },
+            "required": ["lamp", "state"],
+            "additionalProperties": False,
+        },
+        handler=_lamp_set,
     ))
     reg.register(ToolSpec(
         name="vision.judge",

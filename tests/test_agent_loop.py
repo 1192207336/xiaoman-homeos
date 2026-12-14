@@ -187,6 +187,54 @@ class SkillLoopTest(LoopTestBase):
         self.assertEqual(len(imported.steps), len(skill.steps))
 
 
+class LampLoopTest(LoopTestBase):
+    """技能里的灯：条件成立才动，条件不成立连步骤都不执行。"""
+
+    LAMP_TEXT = "每天早上 8 点检查厨房燃气，有异常就闪吸顶灯"
+
+    def _lamp_skill(self):
+        now = datetime(2026, 12, 15, 7, 50)
+        skill = propose_skill(self.LAMP_TEXT, self.registry, self.store, now=now)
+        return register(skill, self.store, self.registry, confirmed=True,
+                        max_steps=self.cfg.safety.max_steps,
+                        quiet_hours=self.cfg.safety.quiet_hours, now=now)
+
+    def test_lamp_skipped_when_normal(self):
+        skill = self._lamp_skill()
+        record = self.planner([], now=datetime(2026, 12, 15, 8, 0)).run_skill(skill)
+        self.assertEqual(record.status, "success")
+        self.assertNotIn("lamp.set", [s.tool for s in record.steps])
+        self.assertEqual(self.world.lamps["ceiling"], "off")
+        self.assertEqual(self.world.lamp_log, [])
+        log = json.loads(Path(record.log_path).read_text(encoding="utf-8"))
+        self.assertTrue(any("lamp.set" in n and "条件未满足" in n for n in log["notes"]),
+                        log["notes"])
+
+    def test_lamp_fires_on_abnormal(self):
+        skill = self._lamp_skill()
+        for obj in self.world.find("gas", "kitchen"):
+            obj.abnormal = True
+            obj.status_text = "燃气旋钮未归位，灶上有火"
+        record = self.planner([], now=datetime(2026, 12, 15, 8, 0)).run_skill(skill)
+        self.assertEqual(self.world.lamps["ceiling"], "blink")
+        self.assertEqual(len(self.world.lamp_log), 1)
+        pushed = [n for n in self.notifications() if n["level"] in ("warn", "urgent")]
+        self.assertTrue(pushed)
+        self.assertIn("燃气", pushed[-1]["body"])
+        self.assertEqual(self.memory.all(10)[0].kind, "gas")
+
+    def test_lamp_gateway_offline_degrades(self):
+        skill = self._lamp_skill()
+        for obj in self.world.find("gas", "kitchen"):
+            obj.abnormal = True
+        self.world.fault("lamp_offline")
+        record = self.planner([], now=datetime(2026, 12, 15, 8, 0)).run_skill(skill)
+        self.assertEqual(record.status, "degraded")
+        self.assertIn("lamp.set", record.failure_reason)
+        self.assertIn("human_confirm", [n["level"] for n in self.notifications()])
+        self.assertEqual(self.world.lamp_log, [])
+
+
 class RecallTest(LoopTestBase):
     def setUp(self):
         super().setUp()

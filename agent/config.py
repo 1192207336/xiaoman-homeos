@@ -32,7 +32,7 @@ class LLMConfig:
 
 @dataclass
 class DeviceConfig:
-    """身体后端。sim=模拟器，device=真实松果 CAM（CPM Harness HTTP）。"""
+    """身体后端。sim=模拟器，device=真实松果 CAM（板端工具服务 HTTP）。"""
 
     backend: str = "sim"  # sim | device
     endpoint: str = ""  # 例: http://192.168.1.50:8080

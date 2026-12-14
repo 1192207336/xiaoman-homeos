@@ -122,6 +122,12 @@ class SimBackend(BodyBackend):
         self.world.gpio[pin] = value
         return {"ok": True}
 
+    def lamp_set(self, lamp: str, state: str) -> Dict[str, Any]:
+        if self.world.has_fault("lamp_offline"):
+            raise ToolError("灯控网关离线")
+        self.world.set_lamp(lamp, state)
+        return {"applied": True}
+
 
 class SimCloud(CloudBackend):
     def __init__(self, world: World):

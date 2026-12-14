@@ -248,34 +248,40 @@ class _Handler(BaseHTTPRequestHandler):
         else:
             self._send(404, {"ok": False, "error": "未知路由"})
 
+    def _drain(self, length: int) -> bytes:
+        """按 Content-Length 读干请求体（有上限）。不读干就回包，客户端会收到连接重置。"""
+        remaining = min(length, 4 * MAX_BODY)
+        buf = b""
+        while remaining > 0:
+            chunk = self.rfile.read(min(65536, remaining))
+            if not chunk:
+                break
+            buf += chunk
+            remaining -= len(chunk)
+        return buf
+
     def do_POST(self) -> None:
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            self._send(400, {"ok": False, "error": "Content-Length 不合法"})
+            return
+        body = self._drain(length) if length > 0 else b""
         if self.path.split("?")[0] != "/ingest":
             self._send(404, {"ok": False, "error": "未知路由"})
+            return
+        if length <= 0:
+            self._send(400, {"ok": False, "error": "请求体为空"})
+            return
+        if length > MAX_BODY:
+            self._send(413, {"ok": False, "error": "请求体超过 %d 字节" % MAX_BODY})
             return
         if self.token and not hmac.compare_digest(self.headers.get("Authorization", ""),
                                                   "Bearer " + self.token):
             self._send(401, {"ok": False, "error": "未授权"})
             return
         try:
-            length = int(self.headers.get("Content-Length") or 0)
-        except ValueError:
-            self._send(400, {"ok": False, "error": "Content-Length 不合法"})
-            return
-        if length <= 0:
-            self._send(400, {"ok": False, "error": "请求体为空"})
-            return
-        if length > MAX_BODY:
-            # 先把已到达的请求体读掉再回 413，否则客户端会收到连接被重置而不是响应
-            remaining = min(length, 4 * MAX_BODY)
-            while remaining > 0:
-                chunk = self.rfile.read(min(65536, remaining))
-                if not chunk:
-                    break
-                remaining -= len(chunk)
-            self._send(413, {"ok": False, "error": "请求体超过 %d 字节" % MAX_BODY})
-            return
-        try:
-            payload = json.loads(self.rfile.read(length).decode("utf-8"))
+            payload = json.loads(body.decode("utf-8"))
         except (UnicodeDecodeError, json.JSONDecodeError) as e:
             self._send(400, {"ok": False, "error": "请求体不是合法 JSON: %s" % e})
             return

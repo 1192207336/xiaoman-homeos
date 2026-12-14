@@ -19,6 +19,9 @@ PRESET_ANGLES = {
 # 状态型检查项：没有对象就说明无法确认；存在型：没有对象就是「未发现」
 STATUS_KINDS = {"door_state", "gas"}
 
+# 家里的灯位（all 展开成这三路）
+LAMP_IDS = ["ceiling", "desk", "floor"]
+
 
 @dataclass
 class SimObject:
@@ -53,6 +56,8 @@ class World:
         self.screens: List[Dict[str, Any]] = []
         self.speeches: List[str] = []
         self.gpio: Dict[int, int] = {}
+        self.lamps: Dict[str, str] = {}
+        self.lamp_log: List[Dict[str, Any]] = []
 
     # ---- 场景搭建 ----
     def reset(self) -> None:
@@ -64,6 +69,16 @@ class World:
         self.screens = []
         self.speeches = []
         self.gpio = {}
+        self.lamps = {lid: "off" for lid in LAMP_IDS}
+        self.lamp_log = []
+
+    def set_lamp(self, lamp: str, state: str) -> List[str]:
+        """返回实际被改动的灯位；all 展开成全部。"""
+        targets = list(LAMP_IDS) if lamp == "all" else [lamp]
+        for lid in targets:
+            self.lamps[lid] = state
+        self.lamp_log.append({"lamp": lamp, "state": state, "targets": targets})
+        return targets
 
     def default_home(self) -> "World":
         """出门巡检场景：门口两件快递、茶几上水杯，门窗与燃气正常。"""

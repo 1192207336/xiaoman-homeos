@@ -1,4 +1,7 @@
-"""板端工具服务（CPM Harness）：把身体能力暴露成 HTTP，供 Agent 的 DeviceBackend 调用。
+"""板端工具服务（device harness）：把身体能力暴露成 HTTP，供 Agent 的 DeviceBackend 调用。
+
+注意与官方预装的 CPM Harness 区分：那是板上的端侧 Agent Runtime，这里只是我们
+把自己接的外设（云台、灯）注册成工具的小服务，板到货后可以并进去。
 
 路由与 agent/tools/backends.py 里 DeviceBackend._ROUTES 一一对应：
   POST /tool/ptz/goto        {"preset": "door"}
@@ -8,6 +11,7 @@
   POST /tool/speaker/speak   {"text": ...}
   POST /tool/mic/listen      {"seconds": 2}
   POST /tool/gpio/write      {"pin": 3, "value": 1}
+  POST /tool/lamp/set        {"lamp": "ceiling", "state": "blink"}
 另有：
   GET  /frames/<文件名>      取关键帧（Agent 下载到本地再交给视觉模型）
   GET  /health               设备自检
@@ -64,6 +68,10 @@ def _gpio_write(hal, payload):
     return hal.gpio_write(int(payload["pin"]), int(payload["value"]))
 
 
+def _lamp_set(hal, payload):
+    return hal.lamp_set(payload["lamp"], payload["state"])
+
+
 ROUTES = {
     "ptz/goto": _ptz_goto,
     "ptz/move": _ptz_move,
@@ -72,6 +80,7 @@ ROUTES = {
     "speaker/speak": _speaker_speak,
     "mic/listen": _mic_listen,
     "gpio/write": _gpio_write,
+    "lamp/set": _lamp_set,
 }
 
 

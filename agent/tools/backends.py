@@ -1,7 +1,8 @@
-"""身体与云端后端协议 + 真实设备后端（CPM Harness over HTTP）。
+"""身体与云端后端协议 + 真实设备后端（板端工具服务 over HTTP）。
 
 端侧固件与模拟器实现同一套方法签名，所以板到之前写的 Agent 代码不用改，
-只把 device.backend 从 sim 切到 device。
+只把 device.backend 从 sim 切到 device。板端服务由 firmware/harness_server.py 提供，
+与官方预装的 CPM Harness 是两回事：我们只是把自己的设备能力（云台、灯）注册成工具。
 """
 from __future__ import annotations
 
@@ -43,6 +44,9 @@ class BodyBackend:
     def gpio_write(self, pin: int, value: int) -> Dict[str, Any]:
         raise NotImplementedError
 
+    def lamp_set(self, lamp: str, state: str) -> Dict[str, Any]:
+        raise NotImplementedError
+
 
 class CloudBackend:
     """云端理解：场景判断与票据识别。"""
@@ -66,6 +70,7 @@ class DeviceBackend(BodyBackend):
         "speaker_speak": "speaker/speak",
         "mic_listen": "mic/listen",
         "gpio_write": "gpio/write",
+        "lamp_set": "lamp/set",
     }
 
     def __init__(self, endpoint: str, token: str = "", timeout: float = 10.0,
@@ -171,3 +176,6 @@ class DeviceBackend(BodyBackend):
 
     def gpio_write(self, pin: int, value: int) -> Dict[str, Any]:
         return self._call(self._ROUTES["gpio_write"], {"pin": pin, "value": value})
+
+    def lamp_set(self, lamp: str, state: str) -> Dict[str, Any]:
+        return self._call(self._ROUTES["lamp_set"], {"lamp": lamp, "state": state})

@@ -1,7 +1,7 @@
 # 任务与进度
 
-周期 2026-12-12 → 2027-01-15（板子最后寄出 2027-01-08）。今天是 2026-12-13，W1。
-策略不变：**先做不依赖板子的部分，板到即集成。**
+周期 2026-12-11 → 2027-01-15；**不设前置报名，提交作品即参赛**（官方规则页 2026-12-14 已核对）。板子滚动审核寄出，最后寄出日 2027-01-08，**借用期 = 签收次日起 14 个自然日**，通过初审即可免费留板。
+策略不变：**先做不依赖板子的部分，板到即集成。** 但申请要尽早——签收日 + 14 天必须盖住联调、拍摄与投稿。
 
 状态：✅ 已完成 ｜ 🟡 进行中 ｜ ⏳ 待板到货 ｜ ⬜ 未开始
 
@@ -9,18 +9,19 @@
 
 | 任务 | 状态 | 落点 |
 | --- | --- | --- |
-| 报名与借板申请 | ⬜ | 官方入口见 `docs/plan.md` 附录 B |
+| 提交松果 CAM 申请表（无需另行报名） | 🟡 | 文案见 `docs/apply-form.md`，等飞书提交结果 |
 | 仓库初始化、许可、目录结构 | ✅ | `LICENSE` `.gitignore` `requirements.txt` `config.example.json` |
 | Agent 骨架（规划闭环、工具白名单、安全约束） | ✅ | `agent/planner.py` `agent/tools/` `agent/config.py` |
-| 模拟器与四个场景端到端 | ✅ | `sim/` `python -m sim.run_scenarios`（验收 28/28） |
+| 模拟器与五个场景端到端 | ✅ | `sim/` `python -m sim.run_scenarios`（验收 33/33） |
 | 技能库 MVP（教学、校验、版本、回滚、导入导出） | ✅ | `agent/teach.py` `agent/skills.py` `skills/*.yaml` |
 | 记忆库 MVP（时间+向量+实体检索、脱敏、可删） | ✅ | `agent/memory.py` `agent/qa.py` `agent/privacy.py` |
 | 自评与技能自演化闭环 | ✅ | `agent/review.py`（模拟器内验证升版与回滚） |
 | 端侧门控与云台逻辑 | ✅ | `firmware/gating.py` `firmware/ptz.py`（有单测） |
-| 板端工具服务与契约 | ✅ | `firmware/hal.py` `firmware/harness_server.py` `tests/test_device_contract.py` |
-| 独立单测套件 | ✅ | `python -m unittest discover -s tests`（80 项） |
+| 板端工具服务与契约 | ✅ | `firmware/hal.py` `firmware/harness_server.py` `tests/test_device_contract.py`（含 `lamp/set` 路由） |
+| 联动灯光（第五场景） | 🟡 | `lamp.set` 工具 + 条件校验 + 模拟器回路已通；**真实灯控网关待接**（米家 / Home Assistant / 红外） |
+| 独立单测套件 | ✅ | `python -m unittest discover -s tests`（93 项） |
 | 采集 800 张并定标注规范 | ⬜ | `train/README.md` 待补 |
-| API 打通（真实模型端点） | ⬜ | 接口已留：`config.json` 或 `XIAOMAN_LLM_*` |
+| 接官方模型 API（MAP 平台，绑定设备领取额度） | ⬜ | 接口已留：`config.json` 或 `XIAOMAN_LLM_*`；配额与限流待确认 |
 | 初审材料初稿 | 🟡 | `docs/plan.md` 第 12 节表单草稿 |
 
 ## W2 · 12-19 ~ 12-25
@@ -29,11 +30,15 @@
 | --- | --- | --- |
 | 板到货 3 天内联调（系统、Harness、屏幕、麦、扬声器、PWM 云台） | ⏳ | 逐步清单见 `firmware/README.md`；`MaixHAL` 未在板上验证 |
 | 舵机限位与机位校准 | ⏳ | 校准后改 `firmware/config.json` 的 `presets` 与 `ptz.py` 限位 |
+| 双麦 / 扬声器 / 触摸屏 / 六轴 IMU 上板 | ⏳ | 官方确认硬件齐备；MaixPy 接口待实测，`MaixHAL` 现抛 `HALNotReady` |
+| 接板上预装 Pose/YOLO 作门控第三路 | ⏳ | 现 `detect()` 恒 0；接上后门控从两路投票升到三路 |
+| 灯光网关对接（`lamp_gateway`） | ⬜ | 通道待定（米家 / Home Assistant / 红外）；未配时板端报 501，Agent 侧降级为人工确认 |
+| 把工具注册进官方 CPM Harness | ⏳ | 官方预装 Agent Runtime 支持扩展工具与 Skill；接口待查《松果 CAM 使用手册》 |
 | 端侧模型部署 v1 | ⬜ | 部署后接 `MaixHAL.detect`，门控从两路投票升到三路 |
 | 场景 1、4 上板跑通 | ⏳ | 切换：`XIAOMAN_DEVICE_BACKEND=device XIAOMAN_DEVICE_ENDPOINT=http://<板IP>:8080` |
 | 端侧事件包 → Agent 的接收端 | ✅ | `agent/ingest.py`（`POST /ingest`）+ `tests/test_ingest.py`；板上把 `upload_url` 指到 `http://<PC>:8090/ingest` |
 | 板端语音与 PMOD IO | ⬜ | `MaixHAL` 里抛 `HALNotReady`，Agent 侧已按失败降级处理 |
-| 12-23 提交初审版 | ⬜ | 含硬件演示；26 日未过初审则转 1 月 6 日拍摄、8 日前寄回 |
+| 12-23 前提交含硬件演示的初审版 | 🟡 | 自设节点，非官方截止；未过初审就在借用期内补拍，1-15 前再投 |
 
 ## W3 · 12-26 ~ 01-01
 
@@ -51,7 +56,7 @@
 | 集成冻结 | ⬜ | |
 | 视频拍摄剪辑（3–5 分钟） | ⬜ | 脚本见 `docs/plan.md` 第 8 节；模拟演示需字幕标注 |
 | README、数据卡、模型卡、复现文档定稿 | 🟡 | 骨架已建：`README.md` `docs/data-card.md` `docs/model-card.md` |
-| 按窗口寄回或确认留板 | ⬜ | 最后寄出日 2027-01-08 |
+| 确认留板或在借用期内寄回 | ⬜ | 借用期 = 签收次日 + 14 天；通过初审可留板 |
 
 ## W5 · 01-09 ~ 01-15
 
@@ -66,4 +71,5 @@
 3. 板端语音（`speaker.speak` / `mic.listen`）与 PMOD IO 未接 SDK。
 4. 真实模型的证据区域不做像素校验（`verified: None`），只有模拟器的替身会逐帧比对；上板后如需强校验要另做。
 5. 记忆检索用本地字符 n-gram 嵌入，够排先后但不是语义模型；换 bge-small 只需实现 `Embedder`。
-6. 采集数据、LoRA、量化、评测脚本都还没有（`train/` 目前只有说明）。
+6. 采集数据、LoRA、量化、评测脚本都还没有（`train/` 目前只有说明）；官方 API 免部署后这些降为加分项。
+7. `lamp.set` 的板端实现依赖灯光网关选型，通道未定前只能在模拟器与假设备上验证。

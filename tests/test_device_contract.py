@@ -89,6 +89,14 @@ class DeviceContractTest(unittest.TestCase):
         self.registry.call("gpio.write", {"pin": 3, "value": 1}, self.ctx)
         self.assertEqual(self.hal.gpio[3], 1)
 
+    def test_lamp_roundtrip(self):
+        obs = self.registry.call("lamp.set", {"lamp": "ceiling", "state": "blink"}, self.ctx)
+        self.assertEqual(obs["applied"], True)
+        self.assertEqual(self.hal.lamps["ceiling"], "blink")
+        all_obs = self.registry.call("lamp.set", {"lamp": "all", "state": "off"}, self.ctx)
+        self.assertEqual(all_obs["applied"], True)
+        self.assertEqual(set(self.hal.lamps.values()), {"off"})
+
     def test_frames_downloaded_to_local_disk(self):
         obs = self.registry.call("camera.capture", {"preset": "kitchen", "burst": 2}, self.ctx)
         self.assertEqual(len(obs["frames"]), 2)
@@ -142,6 +150,19 @@ class DeviceContractTest(unittest.TestCase):
         harness = Harness(MuteHAL(self.tmp / "mute", self.endpoint))
         status, payload = harness.dispatch("POST", "/tool/speaker/speak", {},
                                            '{"text": "hi"}'.encode("utf-8"))
+        self.assertEqual(status, 501)
+        self.assertIn("未接入", payload["error"])
+
+
+    def test_lamp_gateway_not_configured_maps_to_501(self):
+        """板上没填 lamp_gateway 时明确报未接入，Agent 侧按失败降级而不是静默。"""
+        class NoLampHAL(StubHAL):
+            def lamp_set(self, lamp, state):
+                raise HALNotReady("灯光控制通道未接入（config.json 缺 lamp_gateway）")
+
+        harness = Harness(NoLampHAL(self.tmp / "nolamp", self.endpoint))
+        status, payload = harness.dispatch("POST", "/tool/lamp/set", {},
+                                          b'{"lamp": "ceiling", "state": "blink"}')
         self.assertEqual(status, 501)
         self.assertIn("未接入", payload["error"])
 

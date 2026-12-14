@@ -1,8 +1,8 @@
 # 小满 · 会成长的具身家庭 OS（HomeOS）
 
-OpenBMB「MiniCPM 火种计划 S2」智能硬件赛道参赛项目。把一块松果 CAM 和一个百元二自由度云台，变成能教、能记、能自己动手的家庭具身智能体：**端侧先看，云端再想，技能越用越熟。**
+OpenBMB「MiniCPM 火种计划 S2」智能硬件赛道参赛项目（[赛道规则](https://openbmb.cn/docs/community/minicpm-spark-program-hardware) · [松果 CAM 产品说明](https://openbmb.cn/docs/hardware/pineacam/introduction)）。把一块松果 CAM 和一个百元二自由度云台，变成能教、能记、能自己动手的家庭具身智能体：**端侧先看，云端再想，技能越用越熟。**
 
-**当前状态（2026-12-13）**：不依赖开发板、不依赖 API key 就能跑通四个演示场景（验收 28/28）和 80 项单测。板端代码按 MaixPy v4 文档写，**未在实板验证**；真实模型端点、LoRA、端侧模型都还没接。进度见 [docs/tasks.md](docs/tasks.md)。
+**当前状态（2026-12-14）**：不依赖开发板、不依赖 API key 就能跑通五个演示场景（验收 33/33）和 93 项单测。板端代码按 MaixPy v4 文档写（官方说明松果 CAM 基于 MaixCAM2、跑 Ubuntu 22.04），**未在实板验证**；官方模型 API 与灯光网关都还没接。进度见 [docs/tasks.md](docs/tasks.md)。
 
 ## 快速开始
 
@@ -11,8 +11,8 @@ OpenBMB「MiniCPM 火种计划 S2」智能硬件赛道参赛项目。把一块�
 ```bash
 pip install -r requirements.txt
 python -m agent.cli doctor              # 环境与配置自检
-python -m sim.run_scenarios             # 四个场景端到端，验收 28 / 28
-python -m unittest discover -s tests    # 80 项单测
+python -m sim.run_scenarios             # 五个场景端到端，验收 33 / 33
+python -m unittest discover -s tests    # 93 项单测
 ```
 
 `sim.run_scenarios` 会重置 `data/` 与 `demo/frames/`，并写出 `demo/report-<时间戳>.md`。
@@ -25,8 +25,10 @@ python -m unittest discover -s tests    # 80 项单测
 export XIAOMAN_DATA_DIR="$PWD/.tmp/cli"
 
 python -m agent.cli teach "以后每晚 10 点检查门窗和燃气" --confirm --no-llm
+python -m agent.cli teach "每天早上 8 点检查厨房燃气，有异常就闪吸顶灯" --confirm --no-llm
 python -m agent.cli skills
 python -m agent.cli run night_check --now 2026-12-13T22:00:00
+python -m agent.cli run daily_check_gas --now 2026-12-14T08:00:00   # 燃气正常时灯不动
 python -m agent.cli events --limit 5
 python -m agent.cli runs
 python -m agent.cli ask "我护照放哪了"        # 空库会如实答「没有找到相关记录。」
@@ -34,7 +36,7 @@ python -m agent.cli rollback night_check 1
 python -m agent.cli export night_check .tmp/cli/night_check.json
 ```
 
-不加 `--confirm` 时 `teach` 只复述技能、不入库；`run` 之后会自动自评，需要时升版并保留旧版。
+不加 `--confirm` 时 `teach` 只复述技能、不入库；`run` 之后会自动自评，需要时升版并保留旧版。灯是唯一能改变环境的动作，`lamp.set` 除关灯外必须挂 `when` 条件，静态校验会拦下无条件开灯的技能。
 
 ### 端侧联调（假设备）
 
@@ -47,7 +49,7 @@ python -m agent.cli ingest --port 8090               # 端侧事件包接收端�
 
 设备后端下云端理解为空（除非配了真实模型端点），`vision.judge` 会失败并按降级处理——这是有意的，不拿假结果冒充。事件接收端也一样：取不到帧或云端不可用时不给结论，直接推人工确认。
 
-## 四个场景
+## 五个场景
 
 | 场景 | 输入 | 系统行为 | 可查证据 |
 | --- | --- | --- | --- |
@@ -55,6 +57,7 @@ python -m agent.cli ingest --port 8090               # 端侧事件包接收端�
 | 教一次技能 | 「以后每晚 10 点检查门窗和燃气」 | 固化成 cron 技能 → 首次执行被遮挡 → 自评升版 → 次日成功 | 技能 v1/v2、diff、两次执行日志 |
 | 异常告警 | 端侧门控事件 | 门控触发上传 → 复核给已校验证据 → urgent 推送 → 语音确认 | 门控得分与命中原因、证据区域、通知记录 |
 | 语音回溯 | 「我护照放哪了」 | 实体命中最后一次检出 → 附证据卡回答 → 转向拍照确认 | 回答含时间、房间、置信度 |
+| 联动灯光 | 「每天早上 8 点检查厨房燃气，有异常就闪吸顶灯」 | 闪灯固化成带 `when` 的条件动作 → 正常不动灯 → 异常闪灯并推送 → 网关离线降级为人工确认 | 技能步骤与 `when`、灯动作记录、通知级别 |
 
 逐项验收标准见 [docs/scenarios.md](docs/scenarios.md)。
 
@@ -62,7 +65,7 @@ python -m agent.cli ingest --port 8090               # 端侧事件包接收端�
 
 ```
 agent/      大脑：规划闭环、工具白名单、技能库、事件记忆、自评、问答、事件接收端、CLI
-sim/        模拟器：合成帧 + 带像素校验的云端替身 + 四个场景
+sim/        模拟器：合成帧 + 带像素校验的云端替身 + 五个场景
 firmware/   端侧：门控、云台、硬件抽象层、工具服务、主循环（见 firmware/README.md）
 skills/     技能模板（YAML）
 memory/     事件记忆库说明（实现在 agent/memory.py，数据在 data/）
@@ -92,8 +95,9 @@ python -m agent.cli doctor
 | 文档 | 内容 |
 | --- | --- |
 | [docs/plan.md](docs/plan.md) | 参赛计划书（范围、里程碑、风险、表单草稿） |
-| [docs/architecture.md](docs/architecture.md) | 分层、工具契约、规划闭环、技能自演化、记忆检索、端侧门控 |
-| [docs/scenarios.md](docs/scenarios.md) | 四个场景与 28 项验收、独立单测 |
+| [docs/apply-form.md](docs/apply-form.md) | 松果 CAM 申请表的可粘贴文案与备答 |
+| [docs/architecture.md](docs/architecture.md) | 分层、工具契约、规划闭环、技能自演化、记忆检索、端侧门控与事件接收 |
+| [docs/scenarios.md](docs/scenarios.md) | 五个场景与 33 项验收、独立单测 |
 | [docs/tasks.md](docs/tasks.md) | W1–W5 进度与已知工程债 |
 | [docs/open-questions.md](docs/open-questions.md) | 待确认事项（比赛规则、板端 SDK、许可边界） |
 | [docs/data-card.md](docs/data-card.md) | 采集什么、不采集什么、脱敏与删除 |

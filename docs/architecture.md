@@ -18,7 +18,7 @@
 | --- | --- | --- |
 | `firmware/` | 端侧：门控、云台、硬件抽象、工具服务 | `gating.py` `ptz.py` `hal.py` `harness_server.py` `main.py` |
 | `agent/` | 大脑：规划、工具、技能、记忆、自评、问答、事件接收 | `planner.py` `tools/` `skills.py` `memory.py` `review.py` `qa.py` `teach.py` `ingest.py` `cli.py` |
-| `sim/` | 模拟器：合成帧 + 带像素校验的云端替身，四个场景端到端 | `world.py` `camera.py` `backends.py` `run_scenarios.py` |
+| `sim/` | 模拟器：合成帧 + 带像素校验的云端替身，五个场景端到端 | `world.py` `camera.py` `backends.py` `run_scenarios.py` |
 | `skills/` | 技能模板（YAML，运行时转 JSON 版本化存储） | `night_check.yaml` `leave_patrol.yaml` |
 | `tests/` | 单测 + 板端契约测试 + 事件接收测试 | `test_core.py` `test_agent_loop.py` `test_device_contract.py` `test_ingest.py` |
 
@@ -28,7 +28,9 @@
 
 - 只有注册过的工具能被调用，模型编造的工具名直接记为失败步骤（`工具 'lock.open' 不在白名单内`）。
 - 参数按 JSON Schema 子集校验：类型、必填、枚举、范围、数组长度、`additionalProperties: false`。
-- 动作只有四类：**看**（`camera.capture` / `vision.judge` / `ocr.extract`）、**转**（`ptz.goto` / `ptz.move`）、**说**（`speaker.speak` / `notify.push`）、**显示与听**（`screen.show` / `mic.listen` / `gpio.write`）。没有开锁、关阀这类会改变物理世界的工具。
+- 动作有五类：**看**（`camera.capture` / `vision.judge` / `ocr.extract`）、**转**（`ptz.goto` / `ptz.move`）、**说**（`speaker.speak` / `notify.push`）、**显示与听**（`screen.show` / `mic.listen` / `gpio.write`）、**灯**（`lamp.set`）。前四类只感知不改变环境。
+
+灯光放行是 2026-12-14 的决定（官方创作方向①要求「联动灯、空调等已有设备」），但收了三道锁：参数只接受预设灯位与 `on/off/blink`（无亮度、无颜色，`additionalProperties: false`）；除关灯外必须挂 `when` 条件，`validate_skill` 拦下无条件开灯的技能；板端未配 `lamp_gateway` 时 `MaixHAL.lamp_set` 抛 `HALNotReady`，映射成 501，由 Agent 侧按失败降级处理。开锁、关阀这类动作根本不注册。
 
 `ToolContext` 在一次运行里携带身体后端、云端后端、配置、已取帧与当前机位，所以 `vision.judge` 默认用最近一次拍摄、`camera.capture` 带 `preset` 时内部先转云台（省一次工具往返）。
 

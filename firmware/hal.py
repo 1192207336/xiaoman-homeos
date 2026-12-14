@@ -30,6 +30,9 @@ DEFAULT_PRESETS = {
 FRAME_W = 640
 FRAME_H = 480
 
+# 家里实际有的灯位；all 展开成这三路（板端接哪条通道见 firmware/README.md）
+LAMP_IDS = ["ceiling", "desk", "floor"]
+
 
 class HALNotReady(RuntimeError):
     """该能力还没接上板端 SDK。"""
@@ -68,6 +71,8 @@ class StubHAL:
         self.speeches = []
         self.screens = []
         self.gpio = {}
+        self.lamps = {lid: "off" for lid in LAMP_IDS}
+        self.lamp_log = []
         self.utterance = ""
         self.faults = set()
         self.gray = bytes([100] * (32 * 24))  # 门控输入，测试里可改
@@ -147,6 +152,15 @@ class StubHAL:
         self.gpio[pin] = value
         return {"ok": True}
 
+    def lamp_set(self, lamp, state):
+        if "lamp_offline" in self.faults:
+            raise RuntimeError("灯控网关离线")
+        targets = list(LAMP_IDS) if lamp == "all" else [lamp]
+        for lid in targets:
+            self.lamps[lid] = state
+        self.lamp_log.append({"lamp": lamp, "state": state, "targets": targets})
+        return {"applied": True, "targets": targets}
+
     # ---- 端侧门控输入 ----
     def small_gray(self, w=32, h=24):
         return self.gray, None
@@ -165,7 +179,9 @@ class MaixHAL:
     """MaixPy v4 实现（未在板上验证）。
 
     只实现文档里查得到的部分：摄像头取帧/缩放灰度、舵机 PWM、屏幕显示。
-    语音与 PMOD IO 待确认 SDK 后补齐，见 firmware/README.md。
+    官方说明松果 CAM 基于 Sipeed MaixCAM2、跑 Ubuntu 22.04，硬件有双麦 + 1W 扬声器、
+    六轴 IMU、PMOD 20 IO，并出厂预装 Pose / YOLO；但这些在 MaixPy 里的具体接口
+    还没实测，所以下面几路先抛 HALNotReady 或返回空值，见 firmware/README.md。
     """
 
     SERVO_FREQ = 50
@@ -263,6 +279,26 @@ class MaixHAL:
 
     def gpio_write(self, pin, value):
         raise HALNotReady("PMOD IO 未接入（待确认 MaixPy GPIO SDK）")
+
+    def lamp_set(self, lamp, state):
+        """灯不是板子自己点的，走局域网网关：米家 / Home Assistant / 红外桥。
+
+        板上跑 Ubuntu 22.04，这里用 HTTP 调网关；未配 lamp_gateway 时明确报
+        未接入，由 Agent 侧按失败降级处理。
+        """
+        gateway = (self.cfg.get("lamp_gateway") or "").rstrip("/")
+        if not gateway:
+            raise HALNotReady("灯光控制通道未接入（config.json 缺 lamp_gateway）")
+        import json
+        import urllib.request
+
+        url = "%s/lamp/%s/%s" % (gateway, lamp, state)
+        req = urllib.request.Request(url, data=json.dumps({"lamp": lamp, "state": state})
+                                     .encode("utf-8"),
+                                     headers={"Content-Type": "application/json"}, method="POST")
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            resp.read()
+        return {"applied": True, "via": url}
 
     # ---- 端侧门控输入 ----
     def small_gray(self, w=32, h=24):

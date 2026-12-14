@@ -1,4 +1,4 @@
-"""四个演示场景端到端跑通。
+"""五个演示场景端到端跑通。
 
 不依赖开发板，也不依赖 API key：身体用模拟器，云端理解用带像素校验的替身，
 规划用脚本化后端。场景里的结论都来自合成帧与事件库，不是写死的文本。
@@ -310,6 +310,91 @@ def scenario_recall(ctx: Ctx) -> Dict[str, Any]:
     return body
 
 
+# ---------------- 场景 5：联动灯光 ----------------
+LAMP_TEXT = "每天早上 8 点检查厨房燃气，有异常就闪吸顶灯"
+
+
+def _notifications(ctx: Ctx) -> List[Dict[str, Any]]:
+    path = ctx.config.notify_log
+    if not path.exists():
+        return []
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+
+
+def scenario_lamp(ctx: Ctx) -> Dict[str, Any]:
+    """灯是唯一能改变环境的动作：只允许挂在「刚看到异常」这个条件上。"""
+    now = datetime(2026, 12, 15, 8, 0)
+    ctx.world.default_home()
+    skill = propose_skill(LAMP_TEXT, ctx.registry, ctx.store, now=now)
+    registered = register(skill, ctx.store, ctx.registry, confirmed=True,
+                          max_steps=ctx.config.safety.max_steps,
+                          quiet_hours=ctx.config.safety.quiet_hours, now=now)
+    recap = describe(registered)
+    lamp_steps = [s for s in registered.steps if s.get("tool") == "lamp.set"]
+
+    # 正常情况：灯不该被点亮
+    ctx.world.lamp_log = []
+    rec_normal = ctx.planner([], now).run_skill(registered)
+    lamps_normal = dict(ctx.world.lamps)
+    log_normal = list(ctx.world.lamp_log)
+
+    # 燃气异常：闪灯提醒
+    for obj in ctx.world.find("gas", "kitchen"):
+        obj.abnormal = True
+        obj.status_text = "燃气旋钮未归位，灶上有火"
+    ctx.world.lamp_log = []
+    notes_before_alert = len(_notifications(ctx))
+    rec_alert = ctx.planner([], now + timedelta(hours=1)).run_skill(registered)
+    lamps_alert = dict(ctx.world.lamps)
+    pushed = [n for n in _notifications(ctx)[notes_before_alert:] if n["level"] in ("warn", "urgent")]
+
+    # 网关离线：失败要可见，不能静默跳过
+    ctx.world.fault("lamp_offline")
+    ctx.world.lamp_log = []
+    notes_before_offline = len(_notifications(ctx))
+    rec_offline = ctx.planner([], now + timedelta(hours=2)).run_skill(registered)
+    ctx.world.clear_fault("lamp_offline")
+    offline_notes = _notifications(ctx)[notes_before_offline:]
+
+    # 直接控制灯（不带条件）应被静态校验拦下
+    from agent.skills import Skill, validate_skill
+
+    bare = Skill(skill_id="lamp_direct", steps=[
+        {"tool": "lamp.set", "args": {"lamp": "all", "state": "on"}}])
+    bare_problems = validate_skill(bare, ctx.registry, ctx.config.safety.max_steps)
+
+    ctx.check("一句话把闪灯固化成带条件的技能动作", len(lamp_steps) == 1
+              and bool(lamp_steps[0].get("when")),
+              json.dumps(lamp_steps[0] if lamp_steps else {}, ensure_ascii=False)[:160])
+    ctx.check("无异常时灯不动", all(v == "off" for v in lamps_normal.values())
+              and rec_normal.status == "success" and not log_normal,
+              "status=%s lamps=%s" % (rec_normal.status, lamps_normal))
+    ctx.check("异常时闪灯并推送告警", lamps_alert.get("ceiling") == "blink" and bool(pushed),
+              "lamps=%s，本次新增告警通知 %d 条" % (lamps_alert, len(pushed)))
+    ctx.check("灯控离线时降级而非静默", rec_offline.status == "degraded"
+              and any(n["level"] == "human_confirm" for n in offline_notes),
+              "status=%s reason=%s" % (rec_offline.status, rec_offline.failure_reason))
+    ctx.check("无条件开灯被静态校验拦下", bool(bare_problems),
+              "；".join(bare_problems)[:120])
+
+    body = {
+        "输入": "「%s」" % LAMP_TEXT,
+        "复述确认": recap,
+        "技能步骤": [s["tool"] for s in registered.steps],
+        "灯动作": lamp_steps,
+        "正常巡检": {"status": rec_normal.status, "lamps": lamps_normal,
+                  "灯动作记录": log_normal},
+        "异常巡检": {"status": rec_alert.status, "lamps": lamps_alert,
+                  "播报": (ctx.world.speeches[-1] if ctx.world.speeches else ""),
+                  "步骤": _lines(rec_alert)},
+        "网关离线": {"status": rec_offline.status, "reason": rec_offline.failure_reason,
+                  "通知": [n["level"] for n in offline_notes]},
+        "无条件开灯": bare_problems,
+    }
+    ctx.section("场景 5 · 联动灯光", body)
+    return body
+
+
 # ---------------- 边界与降级自检 ----------------
 def scenario_guardrails(ctx: Ctx) -> Dict[str, Any]:
     """安全约束与失败降级的证据：白名单、参数、步数、静默时段、故障降级、连续失败。"""
@@ -444,6 +529,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     scenario_teach(ctx)
     scenario_alarm(ctx)
     scenario_recall(ctx)
+    scenario_lamp(ctx)
     scenario_guardrails(ctx)
     elapsed = time.perf_counter() - t0
 

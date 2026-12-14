@@ -3,14 +3,24 @@
 端侧只做三件事：**看**（取帧 + 门控）、**动**（云台）、**被调用**（把身体能力暴露成 HTTP 工具）。
 理解、规划、记忆都在 `agent/`。
 
+## 板子的官方事实（2026-12-14 核对）
+
+硬件基于 **Sipeed MaixCAM2**：爱芯元智 AX630C（2×Cortex-A53 + RISC-V E907，NPU 12.8 TOPS@INT4 / 3.2 TOPS@INT8）、32GB eMMC + TF 卡槽、8MP@30fps 摄像头、2.4 寸 **电容触摸屏** 640×480、双麦克风 + 板载功放 + 1W 扬声器、Wi-Fi 6 + 蓝牙 5.4、PMOD 20 IO（I2C/SPI/UART/ADC/PWM）、**六轴 IMU + RTC**、1/4 寸螺纹孔，系统 **Ubuntu 22.04 LTS (aarch64)**，完整兼容 MaixPy / MaixVision / MaixCDK / MaixHub。
+
+两条直接影响这里的代码：
+
+- 板上是完整 Linux + CPython，所以 `gating.py` 的 MicroPython 兼容写法只是历史约束，不是必需；
+- 官方**出厂预装 Pose 检测与 YOLO**，`MaixHAL.detect()` 的第三路投票不必等自训模型，接预装算法即可；模型 API 也由官方开放，无需在设备上部署。
+
+
 | 文件 | 作用 | 状态 |
 | --- | --- | --- |
 | `gating.py` | 三路投票门控（帧差 / 端侧模型 / 声音+IMU），连续命中 + 冷却 + 误报自适应阈值 | PC 上有单测验证 |
 | `ptz.py` | 软限位、50Hz 脉宽换算、梯形速度规划 | PC 上有单测验证 |
 | `hal.py` | 硬件抽象层：`StubHAL`（假设备）/ `MaixHAL`（MaixPy v4） | StubHAL 已验证；**MaixHAL 未在板上验证** |
-| `harness_server.py` | CPM Harness：把 HAL 暴露成 `/tool/*` 与 `/frames/*` | 协议已用真 HTTP 验证 |
+| `harness_server.py` | 板端工具服务（device harness）：把 HAL 暴露成 `/tool/*`（含 `lamp/set`）与 `/frames/*` | 协议已用真 HTTP 验证 |
 | `main.py` | 端侧主循环：门控触发才取帧、写事件包、可选上传 | 用 StubHAL 验证过 |
-| `config.json` | 板端配置（引脚、机位、门控阈值、帧目录） | 引脚与机位待板测校准 |
+| `config.json` | 板端配置（引脚、机位、门控阈值、帧目录、`upload_url`、`lamp_gateway`） | 引脚、机位与网关地址待板测确认 |
 
 ## PC 上能直接跑的
 
@@ -36,10 +46,13 @@ python -m unittest discover -s tests -p "test_device_contract.py" -v
 4. **限位与堵转**：把云台手动转到两端，记录实际角度，改 `config.json` 的 `presets` 与 `ptz.py` 的 `YAW_LIMIT` / `PITCH_LIMIT`，确认 `trapezoid_profile` 算出的时长够用（单次转动目标 1.5s 内到位）。
 5. **门控**：跑 `python main.py --config config.json`，在镜头前晃手，确认 `spool/events.jsonl` 出现事件包且静止时不触发；按噪声底调 `gate.motion_threshold`。要让事件包直接进 Agent，把 `upload_url` 填成 `http://<PC>:8090/ingest`（PC 上先跑 `python -m agent.cli ingest --port 8090`），`token` 填与 Agent 侧 `ingest.token`、`device.token` 一致的值。
 6. **Harness**：跑 `python harness_server.py --config config.json`，在 PC 上 `curl http://<板IP>:8080/health`，再用 `XIAOMAN_DEVICE_BACKEND=device XIAOMAN_DEVICE_ENDPOINT=http://<板IP>:8080 python -m agent.cli doctor` 确认 Agent 能连上。
-7. **语音与 IO**：`MaixHAL.speaker_speak` / `mic_listen` / `gpio_write` 目前抛 `HALNotReady`（MaixPy 音频与 GPIO SDK 待确认）。接上之前，Agent 侧会按「失败降级」处理：播报与确认走屏幕和通知，不静默失败。
+7. **触摸屏与 IMU**：官方确认是电容触摸屏 + 六轴 IMU。先测 `maix.touch`（或对应 API）能否拿到点击坐标——能拿到就把「确认/取消」做成真按钮，比只靠语音兜底可靠；再读 IMU 静止噪声底，定 `gate` 的震动阈值。
+8. **预装检测模型**：官方出厂预装 Pose / YOLO。跑通其中一个拿到置信度后，填进 `MaixHAL.detect()`，门控从两路投票升到三路（现在恒返回 0）。
+9. **灯光网关**：`config.json` 的 `lamp_gateway` 填局域网网关地址（米家 / Home Assistant / 红外桥，待定），约定 `POST <gateway>/lamp/<lamp>/<state>`。没填时 `lamp.set` 明确报 501 未接入，Agent 侧按失败降级，不会假装灯动了。
+10. **语音与 IO**：`MaixHAL.speaker_speak` / `mic_listen` / `gpio_write` 目前抛 `HALNotReady`（MaixPy 音频与 GPIO SDK 待确认）。接上之前，Agent 侧会按「失败降级」处理：播报与确认走屏幕和通知，不静默失败。
 
 ## 已知未验证项
 
-- `MaixHAL` 全部代码按 MaixPy v4 文档写（`camera.Camera` / `image.resize` / `to_format(FMT_GRAYSCALE)` / `to_bytes` / `pwm.PWM` / `pinmap.set_pin_function` / `display.Display`），**没有在实板上跑过**，首次上板以自检清单为准。
-- 端侧轻量模型（`MaixHAL.detect`）恒返回 0，门控退化为「运动 + 声音/IMU」两路投票；模型部署属 W3。
+- `MaixHAL` 全部代码按 MaixPy v4 文档写（`camera.Camera` / `image.resize` / `to_format(FMT_GRAYSCALE)` / `to_bytes` / `pwm.PWM` / `pinmap.set_pin_function` / `display.Display`），**没有在实板上跑过**，首次上板以自检清单为准。此前引用的「WiFi 占 SDIO1、PWM4~9 不建议使用」是 MaixCAM 一代的说法，MaixCAM2 的可用 PWM 通道要按板子丝印与实测重新确认，`config.json` 里的 `yaw_pwm` / `pitch_pwm` 目前是占位值。
+- 端侧轻量模型（`MaixHAL.detect`）恒返回 0，门控退化为「运动 + 声音/IMU」两路投票；接板上预装的 Pose/YOLO 即可补齐，自训与量化降为加分项。
 - 端侧事件包写 `spool/events.jsonl`，配了 `upload_url` 会 POST 给 Agent 的接收端（PC 上 `python -m agent.cli ingest --port 8090`）；接收端已实现并有端侧→Agent 的 HTTP 回路测试，板上只需把 `upload_url` 与 token 填对。

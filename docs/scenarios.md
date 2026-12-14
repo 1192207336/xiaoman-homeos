@@ -2,7 +2,7 @@
 
 复现：`python -m sim.run_scenarios`（或 `python -m agent.cli demo`）。跑完打印「验收 N / N 通过」，并写出：
 
-- `demo/report-<时间戳>.md`：四个场景的输入、步骤、结论、证据
+- `demo/report-<时间戳>.md`：五个场景的输入、步骤、结论、证据
 - `demo/frames/`：合成关键帧（证据区域所在帧）
 - `data/events.db`、`data/runs/*.json`、`data/skills/`：事件库、执行日志、技能版本
 
@@ -73,6 +73,24 @@
 | 附证据卡 | 至少一张 |
 | 云台转向拍照确认 | 复判结论含「护照」 |
 
+## 场景 5 · 联动灯光
+
+输入：「每天早上 8 点检查厨房燃气，有异常就闪吸顶灯」。
+
+行为：规则解析出 cron `0 8 * * *` 的技能，把「闪吸顶灯」固化成**带条件的** `lamp.set` 步骤（`when: vision.judge.abnormal == true`），排在播报与推送之前。8:00 正常执行时灯不动；把燃气改成异常后再跑，吸顶灯进入 `blink` 并新增一条告警推送；把灯控网关设成离线，技能不会静默跳过这一步，而是 `degraded` + `human_confirm`。
+
+灯是系统里唯一能改变物理环境的动作，所以收了三道锁：参数只接受预设灯位与 `on/off/blink`（无亮度、无颜色）；除关灯外必须挂 `when` 条件；板端未配 `lamp_gateway` 时明确报未接入。
+
+验收：
+
+| 检查项 | 判定 |
+| --- | --- |
+| 一句话把闪灯固化成带条件的技能动作 | 步骤里有 `lamp.set` 且带 `when` |
+| 无异常时灯不动 | `lamps` 全 off、`lamp_log` 为空、状态 `success` |
+| 异常时闪灯并推送告警 | `ceiling=blink` + 本次新增 warn/urgent 通知 |
+| 灯控离线时降级而非静默 | `degraded` + 本次新增 `human_confirm` |
+| 无条件开灯被静态校验拦下 | `lamp.set on` 缺 `when` → 校验不通过 |
+
 ## 边界与降级自检
 
 | 检查项 | 判定 |
@@ -96,6 +114,7 @@ python -m unittest discover -s tests -v
 - `tests/test_core.py`：cron、时间解析、记忆检索与隐私删除、参数校验、技能静态校验、脱敏、门控、云台。
 - `tests/test_agent_loop.py`：规划循环、模板渲染、事件入库与 OCR 脱敏、证据像素校验、自评升版与回滚、失败降级、连续失败、静默时段、步数上限。
 - `tests/test_device_contract.py`：起真 HTTP 的假设备，验证 Agent 的 `DeviceBackend` ↔ 板端 harness 的路由、鉴权、帧下载、故障映射，以及端侧门控循环的事件包。
+- `tests/test_ingest.py`：事件包校验、复核分级（异常 / 看不清 / 无异常）、取不到帧与云端不可用时的降级，以及「端侧门控触发 → POST → 拉帧 → 复核 → 推送入库」的真实 HTTP 回路。
 
 ## 上板后要补的实测
 

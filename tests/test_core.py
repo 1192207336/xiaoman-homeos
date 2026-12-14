@@ -14,7 +14,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from agent.memory import EventStore, HashEmbedder, parse_time_range  # noqa: E402
 from agent.privacy import redact_fields  # noqa: E402
 from agent.skills import CronSpec, Skill, validate_cron, validate_skill  # noqa: E402
-from agent.teach import describe, parse_clock, parse_trigger, propose_skill  # noqa: E402
+from agent.teach import (describe, parse_clock, parse_light, parse_trigger,  # noqa: E402
+                         propose_skill)
 from agent.tools.builtin import build_registry  # noqa: E402
 from agent.tools.registry import ToolValidationError, validate_args  # noqa: E402
 from firmware.gating import Gate, frame_diff  # noqa: E402
@@ -220,6 +221,67 @@ class PrivacyTest(unittest.TestCase):
         self.assertEqual(out["收件人"], "张**")
         self.assertTrue(out["地址"].endswith("***"))
         self.assertEqual(out["快递单号"], "SF123")  # 单号不脱敏
+
+
+class LampTest(unittest.TestCase):
+    """灯是唯一允许改变环境的动作：参数收死，且必须挂在条件上。"""
+
+    def setUp(self):
+        self.reg = build_registry()
+
+    def test_registered(self):
+        self.assertIn("lamp.set", self.reg.names())
+
+    def test_args_are_locked_down(self):
+        spec = self.reg.spec("lamp.set")
+        self.assertTrue(validate_args(spec.parameters, {"lamp": "ceiling", "state": "dim"}))
+        self.assertTrue(validate_args(spec.parameters, {"lamp": "hvac", "state": "on"}))
+        self.assertTrue(validate_args(spec.parameters, {"lamp": "ceiling", "state": "on",
+                                                        "brightness": 50}))
+        self.assertFalse(validate_args(spec.parameters, {"lamp": "all", "state": "blink"}))
+
+    def test_lights_must_react_to_what_was_seen(self):
+        for state in ("on", "blink"):
+            skill = Skill(skill_id="lamp_direct", steps=[
+                {"tool": "lamp.set", "args": {"lamp": "ceiling", "state": state}}])
+            problems = validate_skill(skill, self.reg, 8)
+            self.assertTrue(any("when 条件" in p for p in problems), state)
+
+    def test_turning_off_needs_no_condition(self):
+        skill = Skill(skill_id="lamp_off", steps=[
+            {"tool": "lamp.set", "args": {"lamp": "all", "state": "off"}}])
+        self.assertEqual(validate_skill(skill, self.reg, 8), [])
+
+    def test_conditional_lamp_passes(self):
+        skill = Skill(skill_id="lamp_ok", steps=[
+            {"tool": "vision.judge", "args": {"question": "燃气是否有异常"}},
+            {"tool": "lamp.set", "args": {"lamp": "ceiling", "state": "blink"},
+             "when": {"from": "vision.judge", "field": "abnormal", "equals": True, "any": True}},
+        ])
+        self.assertEqual(validate_skill(skill, self.reg, 8), [])
+
+    def test_parse_light(self):
+        self.assertEqual(parse_light("有异常就闪吸顶灯"), ("ceiling", "blink"))
+        self.assertEqual(parse_light("发现有人就开客厅灯"), ("ceiling", "on"))
+        self.assertEqual(parse_light("查完就把台灯关掉"), ("desk", "off"))
+        self.assertEqual(parse_light("有情况就开灯"), ("all", "on"))
+        self.assertIsNone(parse_light("帮我把灯打开"))      # 直接控制不算反应式技能
+        self.assertIsNone(parse_light("每天早上 8 点检查门窗"))
+
+    def test_tech_attaches_conditional_lamp(self):
+        skill = propose_skill("每天早上 8 点检查厨房燃气，有异常就闪吸顶灯", self.reg,
+                              now=datetime(2026, 12, 15, 7, 50))
+        lamps = [s for s in skill.steps if s["tool"] == "lamp.set"]
+        self.assertEqual(len(lamps), 1)
+        self.assertEqual(lamps[0]["args"], {"lamp": "ceiling", "state": "blink"})
+        self.assertEqual(lamps[0]["when"]["field"], "abnormal")
+        self.assertEqual(skill.steps.index(lamps[0]), 2)  # 看完再闪灯，闪灯在播报之前
+        self.assertIn("吸顶灯闪烁", describe(skill))
+        self.assertEqual(validate_skill(skill, self.reg, 8, "23:00-07:00"), [])
+
+    def test_plain_teach_has_no_lamp(self):
+        skill = propose_skill("以后每晚 10 点检查门窗和燃气", self.reg)
+        self.assertFalse([s for s in skill.steps if s["tool"] == "lamp.set"])
 
 
 class GateTest(unittest.TestCase):
