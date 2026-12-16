@@ -7,6 +7,8 @@
 
 硬件基于 **Sipeed MaixCAM2**：爱芯元智 AX630C（2×Cortex-A53 + RISC-V E907，NPU 12.8 TOPS@INT4 / 3.2 TOPS@INT8）、32GB eMMC + TF 卡槽、8MP@30fps 摄像头、2.4 寸 **电容触摸屏** 640×480、双麦克风 + 板载功放 + 1W 扬声器、Wi-Fi 6 + 蓝牙 5.4、PMOD 20 IO（I2C/SPI/UART/ADC/PWM）、**六轴 IMU + RTC**、1/4 寸螺纹孔，系统 **Ubuntu 22.04 LTS (aarch64)**，完整兼容 MaixPy / MaixVision / MaixCDK / MaixHub。
 
+已核对 MaixPy v4 官方 API 文档（wiki.sipeed.com/maixpy，2026-12-16）：`maix.camera` / `maix.image` / `maix.display` / `maix.audio`（`Recorder`、`Player`、`File`；注意 MaixCAM2 不支持 `mute` 与 `get_remaining_frames`）/ `maix.peripheral.pwm.PWM(id, freq, duty=0..100, enable)` / `maix.peripheral.pinmap` / `maix.peripheral.gpio` / `maix.touchscreen` / `maix.ext_dev.imu`（qmi8658）/ `maix.nn` 均在文档里，与 `MaixHAL` 的调用方式一致；剩下的只是上板实测。
+
 两条直接影响这里的代码：
 
 - 板上是完整 Linux + CPython，所以 `gating.py` 的 MicroPython 兼容写法只是历史约束，不是必需；
