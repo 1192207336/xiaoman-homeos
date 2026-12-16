@@ -17,6 +17,7 @@ import unittest
 import urllib.error
 import urllib.request
 from pathlib import Path
+from datetime import datetime
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
@@ -69,7 +70,9 @@ class DeviceContractTest(unittest.TestCase):
         self.frames_dir = self.tmp / "agent-frames"
         self.backend = DeviceBackend(self.endpoint, frames_dir=self.frames_dir)
         self.cfg = Config()
-        self.ctx = ToolContext(backend=self.backend, cloud=None, config=self.cfg)
+        # 固定白天时钟：speaker.speak 在静默时段（默认 23:00-07:00）会被抑制
+        self.ctx = ToolContext(backend=self.backend, cloud=None, config=self.cfg,
+                               now=lambda: datetime(2026, 12, 14, 12, 0, 0))
         self.registry = build_registry()
 
     def test_body_tools_roundtrip(self):

@@ -2,7 +2,7 @@
 
 OpenBMB「MiniCPM 火种计划 S2」智能硬件赛道参赛项目（[赛道规则](https://openbmb.cn/docs/community/minicpm-spark-program-hardware) · [松果 CAM 产品说明](https://openbmb.cn/docs/hardware/pineacam/introduction)）。把一块松果 CAM 和一个百元二自由度云台，变成能教、能记、能自己动手的家庭具身智能体：**端侧先看，云端再想，技能越用越熟。**
 
-**当前状态（2026-12-14）**：不依赖开发板、不依赖 API key 就能跑通五个演示场景（验收 33/33）和 93 项单测。板端代码按 MaixPy v4 文档写（官方说明松果 CAM 基于 MaixCAM2、跑 Ubuntu 22.04），**未在实板验证**；官方模型 API 与灯光网关都还没接。进度见 [docs/tasks.md](docs/tasks.md)。
+**当前状态（2026-12-16）**：开发板申请已通过、等寄出/签收。不依赖开发板、不依赖 API key 就能跑通五个演示场景（验收 33/33）和 107 项单测。板端代码按 MaixPy v4 官方 API 文档写（松果 CAM 基于 MaixCAM2、跑 Ubuntu 22.04），语音/IMU/预装 YOLO 检测/GPIO 已接线并有假 maix 单测，**未在实板验证**；官方模型 API 与灯光网关端点还没填。投稿要交什么见 [docs/submission.md](docs/submission.md)，进度见 [docs/tasks.md](docs/tasks.md)。
 
 ## 快速开始
 
@@ -12,7 +12,7 @@ OpenBMB「MiniCPM 火种计划 S2」智能硬件赛道参赛项目（[赛道规�
 pip install -r requirements.txt
 python -m agent.cli doctor              # 环境与配置自检
 python -m sim.run_scenarios             # 五个场景端到端，验收 33 / 33
-python -m unittest discover -s tests    # 93 项单测
+python -m unittest discover -s tests    # 107 项单测
 ```
 
 `sim.run_scenarios` 会重置 `data/` 与 `demo/frames/`，并写出 `demo/report-<时间戳>.md`。
@@ -69,7 +69,7 @@ sim/        模拟器：合成帧 + 带像素校验的云端替身 + 五个场�
 firmware/   端侧：门控、云台、硬件抽象层、工具服务、主循环（见 firmware/README.md）
 skills/     技能模板（YAML）
 memory/     事件记忆库说明（实现在 agent/memory.py，数据在 data/）
-train/      微调 / 量化 / 评测（W3，目前为空）
+train/      采集与标注规范（见 README）、微调 / 量化 / 评测（加分项，待采数据）
 docs/       架构、场景、任务、待确认事项、数据卡、模型卡、原始计划书
 tests/      单测与板端契约测试
 demo/       演示报告与关键帧
@@ -94,6 +94,8 @@ python -m agent.cli doctor
 
 | 文档 | 内容 |
 | --- | --- |
+| [docs/submission.md](docs/submission.md) | 投稿作战包：表单可粘贴文案、初审三条硬验收自检表、投稿前清单 |
+| [docs/video-script.md](docs/video-script.md) | 3–5 分钟演示视频分镜（画面、旁白、硬件入镜与备份方案） |
 | [docs/plan.md](docs/plan.md) | 参赛计划书（范围、里程碑、风险、表单草稿） |
 | [docs/apply-form.md](docs/apply-form.md) | 松果 CAM 申请表的可粘贴文案与备答 |
 | [docs/architecture.md](docs/architecture.md) | 分层、工具契约、规划闭环、技能自演化、记忆检索、端侧门控与事件接收 |

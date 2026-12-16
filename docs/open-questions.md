@@ -21,11 +21,12 @@
 | 7 | 板子实际 SDK 与 MaixPy v4 API 是否一致 | 基本已定 | 官方：松果 CAM 基于 **Sipeed MaixCAM2**，兼容 MaixPy / MaixHub，系统 Ubuntu 22.04 (aarch64)。2026-12-16 核对 MaixPy v4 API 文档：`maix.audio`(Recorder/Player)、`maix.peripheral.pwm.PWM(id,freq,duty=0..100,enable)`、`pinmap`、`gpio`、`touchscreen`、`ext_dev.imu`、`nn` 均存在，与 `MaixHAL` 调用方式一致；板上实测仍待做 |
 | 8 | 舵机可用 PWM 引脚与通道 | 待确认 | PMOD 20 IO 支持 I2C/SPI/UART/ADC/PWM，但**可用通道与丝印需按 MaixCAM2 实测**（此前引用的「PWM4~9 不建议」是 MaixCAM 一代的说法）；`firmware/config.json` 里是占位值 |
 | 9 | 舵机型号与云台负载匹配（按实称重量选型） | 待确认 | 预算表按 SG90 / MG90S 估；板子自带 1/4 螺纹孔，支架可直接上三脚架 |
-| 10 | 板端语音（双麦 + 1W 扬声器）与 PMOD IO 的 SDK | 部分已定 | 硬件确认存在；MaixPy 接口确认：`maix.audio.Recorder` / `Player`、`maix.peripheral.gpio`。但 TTS/ASR 不板载，播报要走官方 VoxCPM/MiniCPM-o API 生成音频再由 Player 播；`MaixHAL` 暂抛 `HALNotReady`，上板后补 |
+| 10 | 板端语音（双麦 + 1W 扬声器）与 PMOD IO 的 SDK | 基本已定 | 硬件确认存在；MaixPy 接口按文档核对：`maix.audio.Recorder` / `Player`、`maix.peripheral.pinmap` + `gpio.GPIO`。TTS/ASR 不板载，`MaixHAL` 已实现为：录音 → `asr_url`；`tts_url` 合成 → 写 wav → `Player` 播；GPIO 按 `gpio_pins` 映射。未配端点/映射时仍抛 `HALNotReady`；PC 上假 maix 接线测试通过（`tests/test_maix_hal.py`），板上实测待做 |
 | 11 | 端侧模型在 AX630C NPU 上的实测帧率与功耗 | 待确认 | NPU 标称 12.8 TOPS@INT4 / 3.2 TOPS@INT8；计划书指标为目标值 |
 | 12 | MaixHub 量化工具链支持的算子、输入尺寸与模型格式 | 待确认 | 官方明确「模型无需在设备上部署」，自训端侧模型降为加分项，见 `docs/model-card.md` |
 | 19 | 板载 CPM Harness 的扩展工具 / Skill 接口 | 待确认 | 官方预装 Agent Runtime，支持扩展工具、编写 Skill、定制预装 Agent；接入方式在《松果 CAM 使用手册》，文档站目前只放了产品简介页 |
-| 20 | 灯光控制走哪条通道（米家 / Home Assistant / 红外 / 局域网） | 待定 | 2026-12-14 决定新增 `lamp.set` 做第五场景；板端 `MaixHAL.lamp_set` 先抛 `HALNotReady`，通道定了再实现 |
+| 20 | 灯光控制走哪条通道（米家 / Home Assistant / 红外 / 局域网） | 待定 | 2026-12-14 决定新增 `lamp.set` 做第五场景；`MaixHAL.lamp_set` 已按 `lamp_gateway` 的 `POST /lamp/<lamp>/<state>` 写好（未配抛 `HALNotReady` → 501 → Agent 降级），通道定了填地址即可 |
+| 21 | 官方 TTS/ASR 的 OpenAI 兼容端点路径、模型名与返回格式 | 待确认 | 现按 `/audio/speech` 与 `/audio/transcriptions` 实现，`tts_format` 默认 wav；绑定设备拿到 MAP 文档后核对并填 `tts_url` / `asr_url` |
 
 ## 系统设计
 

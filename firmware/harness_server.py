@@ -208,7 +208,7 @@ def build_hal(cfg, stub, port):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="小满板端工具服务（CPM Harness）")
+    parser = argparse.ArgumentParser(description="小满板端工具服务（device harness）")
     parser.add_argument("--config", default="config.json")
     parser.add_argument("--stub", action="store_true", help="用假设备起服务（PC 联调）")
     parser.add_argument("--host", default="0.0.0.0")

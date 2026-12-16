@@ -4,9 +4,11 @@ Agent 侧的 BodyBackend 只依赖这里的方法签名，换板子或换 SDK �
 
 - StubHAL：PC 联调用，不碰硬件，按协议回数据；tests/test_device_contract.py 用它
   验证 Agent ↔ 板端的 HTTP 契约。
-- MaixHAL：按 MaixPy v4（MaixCAM / AX630C）文档写的真实实现，**未在板上验证**。
-  语音（mic.listen / speaker.speak）与 PMOD IO 的 SDK 还没确认，先抛 HALNotReady，
-  Agent 侧会按「失败降级」处理；板到后按 firmware/README.md 的清单补齐。
+- MaixHAL：按 MaixPy v4（MaixCAM2 / AX630C）官方 API 文档写的真实实现，**未在板上验证**。
+  摄像头、云台 PWM、屏幕、音频（maix.audio Recorder/Player）、IMU（maix.ext_dev.imu）、
+  预装 YOLO 检测（maix.nn）、GPIO 都按文档签名写；板上没有 TTS/ASR，播报与听写走
+  config.json 里配置的 OpenAI 兼容端点，未配置时抛 HALNotReady，Agent 侧按失败降级。
+  板到后按 firmware/README.md 的清单逐条实测。
 
 帧的 path 一律给可下载的 URL（http://<板>/frames/<文件名>），
 Agent 侧 DeviceBackend 把帧下载到本地再交给视觉模型。
@@ -176,12 +178,12 @@ class StubHAL:
 
 
 class MaixHAL:
-    """MaixPy v4 实现（未在板上验证）。
+    """MaixPy v4 实现（按官方 API 文档写，未在板上验证）。
 
-    只实现文档里查得到的部分：摄像头取帧/缩放灰度、舵机 PWM、屏幕显示。
-    官方说明松果 CAM 基于 Sipeed MaixCAM2、跑 Ubuntu 22.04，硬件有双麦 + 1W 扬声器、
-    六轴 IMU、PMOD 20 IO，并出厂预装 Pose / YOLO；但这些在 MaixPy 里的具体接口
-    还没实测，所以下面几路先抛 HALNotReady 或返回空值，见 firmware/README.md。
+    摄像头取帧/缩放灰度、舵机 PWM、屏幕显示、音频（maix.audio）、IMU（maix.ext_dev.imu）、
+    预装 YOLO 检测（maix.nn）、GPIO（maix.peripheral.gpio）、灯光网关（HTTP）都在这里。
+    外部依赖靠 config.json 开关：tts_url / asr_url / lamp_gateway / detect_model /
+    gpio_pins；没配或设备读不到时明确报错或关闭那一路门控投票，不假装成功。
     """
 
     SERVO_FREQ = 50
@@ -190,17 +192,27 @@ class MaixHAL:
         from maix import camera, display, err, image, pinmap, pwm
 
         self._image = image
+        self._err = err
         self.cfg = cfg
         self.presets = dict(cfg.get("presets") or DEFAULT_PRESETS)
         self.frames_dir = cfg.get("frames_dir", "/root/frames")
+        self.audio_dir = cfg.get("audio_dir", "/root/audio")
         self.base_url = (cfg.get("base_url") or "").rstrip("/")
         os.makedirs(self.frames_dir, exist_ok=True)
+        os.makedirs(self.audio_dir, exist_ok=True)
 
         width, height = cfg.get("capture_size", [FRAME_W, FRAME_H])
         self.cam = camera.Camera(width, height)
         self.disp = display.Display()
         self.ptz = ptz_mod.PTZ()
         self.preset = "home"
+        self._gpios = {}
+        self._sound = None
+        self._sound_ok = True
+        self._imu = None
+        self._imu_ok = True
+        self._detector = None
+        self._detect_ok = True
 
         servo = cfg.get("servo") or {}
         self._pwm = {}
@@ -271,14 +283,123 @@ class MaixHAL:
         self.disp.show(img)
         return {"rendered": True}
 
+    @staticmethod
+    def _http(url, data, headers, timeout=20):
+        import urllib.request
+
+        req = urllib.request.Request(url, data=data, headers=headers, method="POST")
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return resp.read()
+
+    def _post_json(self, url, payload, api_key=""):
+        import json
+
+        headers = {"Content-Type": "application/json"}
+        if api_key:
+            headers["Authorization"] = "Bearer " + api_key
+        return self._http(url, json.dumps(payload).encode("utf-8"), headers)
+
+    def _audio_path(self, prefix, suffix):
+        return os.path.join(self.audio_dir, "%s-%s-%d%s"
+                            % (prefix, _stamp(), int(time.time() * 1000) % 1000, suffix))
+
+    @staticmethod
+    def _wav_duration(path):
+        import wave
+
+        try:
+            with wave.open(path, "rb") as wf:
+                rate = wf.getframerate() or 0
+                return wf.getnframes() / float(rate) if rate else 0.0
+        except Exception:
+            return 0.0
+
+    @classmethod
+    def _play_file(cls, path):
+        from maix import audio
+
+        player = audio.Player(path=path)
+        player.play()
+        seconds = cls._wav_duration(path)
+        if seconds > 0:
+            time.sleep(min(seconds, 30.0))
+
     def speaker_speak(self, text):
-        raise HALNotReady("板端语音合成未接入（待确认 MaixPy 音频 SDK）")
+        """文本 → 官方 TTS（OpenAI 兼容 /audio/speech）→ 板上 Player 播报。"""
+        url = (self.cfg.get("tts_url") or "").strip()
+        if not url:
+            raise HALNotReady("板端语音播报未接入（config.json 缺 tts_url）")
+        payload = {"model": self.cfg.get("tts_model", "VoxCPM2"), "input": text,
+                   "response_format": self.cfg.get("tts_format", "wav")}
+        voice = self.cfg.get("tts_voice")
+        if voice:
+            payload["voice"] = voice
+        data = self._post_json(url, payload, self.cfg.get("tts_api_key", ""))
+        if not data:
+            raise RuntimeError("语音合成返回空音频")
+        path = self._audio_path("tts", "." + payload["response_format"])
+        with open(path, "wb") as fh:
+            fh.write(data)
+        self._play_file(path)
+        return {"ok": True, "path": path, "bytes": len(data)}
 
     def mic_listen(self, seconds):
-        raise HALNotReady("板端麦克风未接入（待确认 MaixPy 音频 SDK）")
+        """板上录音 → 官方 ASR（OpenAI 兼容 /audio/transcriptions）→ 文本。"""
+        url = (self.cfg.get("asr_url") or "").strip()
+        if not url:
+            raise HALNotReady("板端语音识别未接入（config.json 缺 asr_url）")
+        from maix import audio
+
+        sample_rate = int(self.cfg.get("audio_sample_rate", 16000))
+        path = self._audio_path("mic", ".wav")
+        rec = audio.Recorder(path=path, sample_rate=sample_rate,
+                             format=audio.Format.FMT_S16_LE, channel=1)
+        rec.record(int(float(seconds) * 1000))
+        rec.finish()
+        text = self._transcribe(path, url)
+        # ASR 端点不返回置信度，这里不给编造的数字；调用方只看 text
+        return {"text": text, "confidence": 0.0, "path": path}
+
+    def _transcribe(self, path, url):
+        import json
+
+        boundary = "----xiaoman%s" % os.urandom(8).hex()
+        with open(path, "rb") as fh:
+            audio_bytes = fh.read()
+        chunks = []
+        model = (self.cfg.get("asr_model") or "").strip()
+        if model:
+            chunks.append(("--%s\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\n%s\r\n"
+                           % (boundary, model)).encode("utf-8"))
+        chunks.append(("--%s\r\nContent-Disposition: form-data; name=\"file\"; "
+                       "filename=\"mic.wav\"\r\nContent-Type: audio/wav\r\n\r\n"
+                       % boundary).encode("utf-8"))
+        body = b"".join(chunks) + audio_bytes + ("\r\n--%s--\r\n" % boundary).encode("utf-8")
+        headers = {"Content-Type": "multipart/form-data; boundary=%s" % boundary}
+        key = self.cfg.get("asr_api_key", "")
+        if key:
+            headers["Authorization"] = "Bearer " + key
+        raw = self._http(url, body, headers, timeout=30)
+        try:
+            data = json.loads(raw.decode("utf-8"))
+        except ValueError:
+            raise RuntimeError("语音识别返回的不是 JSON")
+        return (data.get("text") or "").strip()
 
     def gpio_write(self, pin, value):
-        raise HALNotReady("PMOD IO 未接入（待确认 MaixPy GPIO SDK）")
+        """PMOD IO 输出：pin 是工具层编号，板上丝印引脚在 config.json 的 gpio_pins 里映射。"""
+        mapping = self.cfg.get("gpio_pins") or {}
+        name = mapping.get(str(pin)) or mapping.get(pin)
+        if not name:
+            raise HALNotReady("PMOD IO 引脚未配置（config.json 的 gpio_pins 缺 %s）" % pin)
+        if name not in self._gpios:
+            from maix import gpio, pinmap
+
+            self._err.check_raise(pinmap.set_pin_function(name, "GPIO" + name),
+                                  "set pinmap failed: %s" % name)
+            self._gpios[name] = gpio.GPIO(name, gpio.Mode.OUT)
+        self._gpios[name].value(1 if int(value) else 0)
+        return {"ok": True, "pin": name, "value": int(value)}
 
     def lamp_set(self, lamp, state):
         """灯不是板子自己点的，走局域网网关：米家 / Home Assistant / 红外桥。
@@ -307,11 +428,68 @@ class MaixHAL:
         return bytes(gray.to_bytes()), img
 
     def detect(self, img):
-        """端侧轻量模型置信度；模型部署完成前恒为 0，门控退化为运动+事件投票。"""
-        return 0.0
+        """门控第三路：板上预装/放到板上的 YOLO（MUD 模型），取最高置信度。
+
+        未配 detect_model 或加载/推理失败时返回 0 并关闭这一路，不阻断门控主循环。
+        """
+        if img is None or not self._detect_ok:
+            return 0.0
+        try:
+            if self._detector is None:
+                model_path = (self.cfg.get("detect_model") or "").strip()
+                if not model_path:
+                    self._detect_ok = False
+                    return 0.0
+                from maix import nn
+
+                backend = self.cfg.get("detect_backend", "yolov5")
+                cls = {"yolov5": nn.YOLOv5, "yolo11": nn.YOLO11,
+                       "yolov8": nn.YOLOv8}.get(backend, nn.YOLOv5)
+                self._detector = cls(model_path)
+            objects = self._detector.detect(img, conf_th=float(self.cfg.get("detect_conf_th", 0.3)))
+            return max([float(o.score) for o in objects] or [0.0])
+        except Exception:
+            self._detect_ok = False
+            self._detector = None
+            return 0.0
 
     def sound_event(self):
-        return False
+        """门控事件路之一：非阻塞录一小段 PCM，峰值过阈值算突发响声；读不到就关掉这一路。"""
+        if not self._sound_ok:
+            return False
+        try:
+            if self._sound is None:
+                from maix import audio
+
+                self._sound = audio.Recorder(sample_rate=16000, format=audio.Format.FMT_S16_LE,
+                                             channel=1, block=False)
+                self._sound.reset(True)
+            pcm = self._sound.record(100)
+            raw = pcm.to_bytes() if hasattr(pcm, "to_bytes") else bytes(pcm or b"")
+            if len(raw) < 2:
+                return False
+            import array
+
+            samples = array.array("h")
+            samples.frombytes(raw[: len(raw) - (len(raw) % 2)])
+            peak = max(max(samples), -min(samples))
+            return peak >= int(self.cfg.get("sound_peak_threshold", 6000))
+        except Exception:
+            self._sound_ok = False
+            return False
 
     def imu_event(self):
-        return False
+        """门控事件路之一：加速度模长偏离 1g 超过阈值算震动；读不到就关掉这一路。"""
+        if not self._imu_ok:
+            return False
+        try:
+            if self._imu is None:
+                from maix import ext_dev
+
+                self._imu = ext_dev.imu.IMU(self.cfg.get("imu_driver", "default"))
+            acc = self._imu.read()[:3]
+            norm = (acc[0] ** 2 + acc[1] ** 2 + acc[2] ** 2) ** 0.5
+            return abs(norm - 1.0) >= float(self.cfg.get("imu_acc_threshold", 0.35))
+        except Exception:
+            self._imu_ok = False
+            return False

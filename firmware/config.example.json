@@ -1,0 +1,48 @@
+{
+  "token": "",
+  "base_url": "http://192.168.1.50:8080",
+  "frames_dir": "/root/frames",
+  "spool_dir": "/root/spool",
+  "capture_size": [640, 480],
+  "burst": 3,
+  "interval_s": 0.2,
+  "upload_url": "",
+  "lamp_gateway": "",
+  "audio_dir": "/root/audio",
+  "audio_sample_rate": 16000,
+  "tts_url": "",
+  "tts_api_key": "",
+  "tts_model": "VoxCPM2",
+  "tts_voice": "",
+  "asr_url": "",
+  "asr_api_key": "",
+  "asr_model": "",
+  "imu_driver": "default",
+  "imu_acc_threshold": 0.35,
+  "sound_peak_threshold": 6000,
+  "detect_model": "",
+  "detect_backend": "yolov5",
+  "detect_conf_th": 0.3,
+  "gpio_pins": {},
+  "servo": {
+    "yaw_pin": "A19",
+    "yaw_pwm": 7,
+    "pitch_pin": "A17",
+    "pitch_pwm": 6
+  },
+  "presets": {
+    "home": [0.0, 0.0],
+    "door": [-60.0, 10.0],
+    "table": [20.0, -15.0],
+    "kitchen": [70.0, 5.0],
+    "living": [-20.0, 10.0]
+  },
+  "gate": {
+    "motion_threshold": 0.05,
+    "model_threshold": 0.55,
+    "score_threshold": 0.6,
+    "min_votes": 2,
+    "consecutive": 2,
+    "cooldown_s": 15
+  }
+}

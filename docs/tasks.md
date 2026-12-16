@@ -19,10 +19,11 @@
 | 端侧门控与云台逻辑 | ✅ | `firmware/gating.py` `firmware/ptz.py`（有单测） |
 | 板端工具服务与契约 | ✅ | `firmware/hal.py` `firmware/harness_server.py` `tests/test_device_contract.py`（含 `lamp/set` 路由） |
 | 联动灯光（第五场景） | 🟡 | `lamp.set` 工具 + 条件校验 + 模拟器回路已通；**真实灯控网关待接**（米家 / Home Assistant / 红外） |
-| 独立单测套件 | ✅ | `python -m unittest discover -s tests`（93 项） |
-| 采集 800 张并定标注规范 | ⬜ | `train/README.md` 待补 |
+| 板端语音 / IMU / 预装检测 / GPIO 接线 | ✅ | `MaixHAL` 按 MaixPy v4 文档实现 TTS/ASR（OpenAI 兼容端点）、IMU 震动、YOLO 置信度、GPIO 映射、灯光网关；`tests/test_maix_hal.py` 14 项假 maix 接线测试；**板上待实测** |
+| 独立单测套件 | ✅ | `python -m unittest discover -s tests`（107 项） |
+| 采集 800 张并定标注规范 | 🟡 | 采集与标注规范 v1 已定（`train/README.md`：800+300、7 类标签、脱敏与指标）；数据待采（加分项） |
 | 接官方模型 API（MAP 平台，绑定设备领取额度） | ⬜ | 接口已留：`config.json` 或 `XIAOMAN_LLM_*`；配额与限流待确认 |
-| 初审材料初稿 | 🟡 | `docs/plan.md` 第 12 节表单草稿 |
+| 初审材料与投稿作战包 | ✅ | `docs/submission.md`（可粘贴文案、三条硬验收自检表、投稿前清单）+ `docs/video-script.md`（4 分钟分镜） |
 
 ## W2 · 12-19 ~ 12-25
 
@@ -30,14 +31,14 @@
 | --- | --- | --- |
 | 板到货 3 天内联调（系统、Harness、屏幕、麦、扬声器、PWM 云台） | ⏳ | 逐步清单见 `firmware/README.md`；`MaixHAL` 未在板上验证 |
 | 舵机限位与机位校准 | ⏳ | 校准后改 `firmware/config.json` 的 `presets` 与 `ptz.py` 限位 |
-| 双麦 / 扬声器 / 触摸屏 / 六轴 IMU 上板 | ⏳ | 官方确认硬件齐备；MaixPy 接口待实测，`MaixHAL` 现抛 `HALNotReady` |
-| 接板上预装 Pose/YOLO 作门控第三路 | ⏳ | 现 `detect()` 恒 0；接上后门控从两路投票升到三路 |
+| 双麦 / 扬声器 / 触摸屏 / 六轴 IMU 上板 | 🟡 | `MaixHAL` 已按文档实现 `maix.audio` 语音与 `ext_dev.imu`（IMU 已进门控投票）；填 `tts_url`/`asr_url`（官方端点）即可用；触摸屏真按钮与板上实测待做 |
+| 接板上预装 Pose/YOLO 作门控第三路 | 🟡 | `MaixHAL.detect()` 已按 `maix.nn.YOLOv5/YOLO11/YOLOv8` 写好，填 `detect_model` 即接；板上预装模型路径待实测 |
 | 灯光网关对接（`lamp_gateway`） | ⬜ | 通道待定（米家 / Home Assistant / 红外）；未配时板端报 501，Agent 侧降级为人工确认 |
 | 把工具注册进官方 CPM Harness | ⏳ | 官方预装 Agent Runtime 支持扩展工具与 Skill；接口待查《松果 CAM 使用手册》 |
-| 端侧模型部署 v1 | ⬜ | 部署后接 `MaixHAL.detect`，门控从两路投票升到三路 |
+| 端侧模型部署 v1 | ⬜ | 加分项；部署后填 `detect_model`，门控从两路投票升到三路 |
 | 场景 1、4 上板跑通 | ⏳ | 切换：`XIAOMAN_DEVICE_BACKEND=device XIAOMAN_DEVICE_ENDPOINT=http://<板IP>:8080` |
 | 端侧事件包 → Agent 的接收端 | ✅ | `agent/ingest.py`（`POST /ingest`）+ `tests/test_ingest.py`；板上把 `upload_url` 指到 `http://<PC>:8090/ingest` |
-| 板端语音与 PMOD IO | ⬜ | `MaixHAL` 里抛 `HALNotReady`，Agent 侧已按失败降级处理 |
+| 板端语音与 PMOD IO | 🟡 | 语音与 GPIO 已按文档实现（`tts_url`/`asr_url`/`gpio_pins`）；未配时抛 `HALNotReady`（harness 回 501），Agent 侧已按失败降级处理；待填端点与丝印映射后实测 |
 | 12-23 前提交含硬件演示的初审版 | 🟡 | 自设节点，非官方截止；未过初审就在借用期内补拍，1-15 前再投 |
 
 ## W3 · 12-26 ~ 01-01
@@ -66,10 +67,10 @@
 
 ## 本仓库已知的工程债
 
-1. `MaixHAL` 全部按 MaixPy v4 文档写，未在实板跑过；PWM 引脚与通道需按丝印核对（MaixCAM 上 WiFi 占 SDIO1，官方提示 PWM4~9 不建议用）。
-2. 端侧事件包没有 Agent 侧接收端，事件驱动链路目前只在模拟器里闭环。
-3. 板端语音（`speaker.speak` / `mic.listen`）与 PMOD IO 未接 SDK。
+1. `MaixHAL` 全部按 MaixPy v4 官方 API 文档写，PC 上过假 maix 接线测试，**未在实板跑过**；PWM 引脚与通道需按丝印核对（MaixCAM 上 WiFi 占 SDIO1，官方提示 PWM4~9 不建议用）。
+2. 端侧事件包上传失败时只留在 `spool/events.jsonl`，没有补传/重试（下次触发只带新包）；板到后如网络不稳要补。
+3. 板端语音/ASR 依赖 `tts_url` / `asr_url` 的 OpenAI 兼容端点，官方端点的实际路径与模型名绑定设备后核对；触摸屏确认按钮、板测阈值（门控/声音/IMU）都还没实测。
 4. 真实模型的证据区域不做像素校验（`verified: None`），只有模拟器的替身会逐帧比对；上板后如需强校验要另做。
 5. 记忆检索用本地字符 n-gram 嵌入，够排先后但不是语义模型；换 bge-small 只需实现 `Embedder`。
-6. 采集数据、LoRA、量化、评测脚本都还没有（`train/` 目前只有说明）；官方 API 免部署后这些降为加分项。
+6. 采集规范已定（`train/README.md`），脱敏/标注/训练/评测脚本还没写；官方 API 免部署后这些是加分项。
 7. `lamp.set` 的板端实现依赖灯光网关选型，通道未定前只能在模拟器与假设备上验证。
