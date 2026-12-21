@@ -30,27 +30,42 @@ class FakeBytes(bytes):
         return bytes(self)
 
 
+DRAW_CALLS = []
+FONTS_LOADED = []
+
+
 class FakeImage:
-    def __init__(self, w=640, h=480, fmt=0):
+    def __init__(self, w=640, h=480, fmt=1):
         self.w = w
         self.h = h
         self.fmt = fmt
+
+    def format(self):
+        return self.fmt
 
     def resize(self, w, h):
         return FakeImage(w, h, self.fmt)
 
     def to_format(self, fmt):
+        if fmt == self.fmt:
+            raise RuntimeError("already the format")
         return FakeImage(self.w, self.h, fmt)
 
     def to_bytes(self):
         return bytes([100] * (self.w * self.h))
 
     def draw_string(self, *args, **kwargs):
-        pass
+        DRAW_CALLS.append({"args": args, "kwargs": kwargs})
+        return self
 
     def save(self, path):
         with open(path, "wb") as fh:
             fh.write(b"FAKEJPG")
+
+
+def _fake_load_font(name, path, size=16):
+    FONTS_LOADED.append((name, path, size))
+    return 0
 
 
 class FakeCamera:
@@ -62,6 +77,12 @@ class FakeCamera:
 
 
 class FakeDisplay:
+    error = None
+
+    def __init__(self, *args, **kwargs):
+        if FakeDisplay.error:
+            raise FakeDisplay.error
+
     def width(self):
         return 640
 
@@ -197,6 +218,9 @@ def _install_fake_maix():
     FakeYOLO.fail = False
     FakeIMU.next_read = [0.0, 0.0, 1.0]
     FakeIMU.error = None
+    FakeDisplay.error = None
+    DRAW_CALLS.clear()
+    FONTS_LOADED.clear()
 
     def mod(name, **attrs):
         m = types.ModuleType(name)
@@ -207,7 +231,9 @@ def _install_fake_maix():
     fmt = types.SimpleNamespace(FMT_RGB888=1, FMT_GRAYSCALE=2)
     m_time = mod("maix.time", sleep_ms=lambda ms: None)
     m_image = mod("maix.image", Image=lambda w, h, f: FakeImage(w, h, f),
-                  Format=fmt, Fit=types.SimpleNamespace(FIT_CONTAIN=0, FIT_FILL=1))
+                  Format=fmt, Fit=types.SimpleNamespace(FIT_CONTAIN=0, FIT_FILL=1),
+                  Color=types.SimpleNamespace(from_rgb=lambda r, g, b: (r, g, b)),
+                  load_font=_fake_load_font, set_default_font=lambda name: 0)
     m_camera = mod("maix.camera", Camera=FakeCamera)
     m_display = mod("maix.display", Display=FakeDisplay)
     m_err = mod("maix.err", check_raise=lambda e, msg="": e)
@@ -331,14 +357,20 @@ class MaixHALTest(unittest.TestCase):
         server.payload = json.dumps({"text": "知道了"}).encode("utf-8")
         hal = self.make_hal(asr_url=server.url + "/v1/audio/transcriptions",
                             asr_api_key="k-asr", asr_model="MiniCPM-o")
-        result = hal.mic_listen(2)
+        rec = hal._mic_recorder()
+        rec.next_pcm = FakeBytes(b"\x00\x00" * 1600)  # 100ms @16k，16bit 单声道
+        result = hal.mic_listen(0.3)
 
         self.assertEqual(result["text"], "知道了")
         self.assertEqual(result["confidence"], 0.0)  # ASR 不给置信度，不编造
-        rec = FakeRecorder.instances[-1]
-        self.assertEqual((rec.sample_rate, rec.channel, rec.block), (16000, 1, True))
-        self.assertEqual(rec.recorded_ms, [2000])
-        self.assertTrue(rec.finished)
+        self.assertFalse(rec.block)
+        self.assertEqual(rec.recorded_ms, [100, 100, 100])
+        # 音频输入全进程只建一个录音器（MaixCAM2 重复初始化报 Busy）
+        self.assertEqual([r.path for r in FakeRecorder.instances], [""])
+        with wave.open(result["path"], "rb") as wf:
+            self.assertEqual((wf.getnchannels(), wf.getsampwidth(), wf.getframerate()),
+                             (1, 2, 16000))
+            self.assertEqual(wf.getnframes(), 4800)
         req = server.requests[-1]
         self.assertEqual(req["headers"]["authorization"], "Bearer k-asr")
         self.assertTrue(req["headers"]["content-type"].startswith("multipart/form-data; boundary="))
@@ -354,13 +386,60 @@ class MaixHALTest(unittest.TestCase):
         self.assertIn("asr_url", str(ctx.exception))
 
     # ---- 门控输入 ----
+    def test_small_gray_handles_already_gray_image(self):
+        hal = self.make_hal()
+        hal.cam = types.SimpleNamespace(read=lambda: FakeImage(640, 480, 2))
+        small, img = hal.small_gray(8, 6)
+        self.assertEqual(len(small), 8 * 6)
+        self.assertIsNotNone(img)
+
+    def test_small_gray_converts_rgb(self):
+        hal = self.make_hal()
+        small, _img = hal.small_gray(8, 6)
+        self.assertEqual(len(small), 8 * 6)
+
+    # ---- 屏幕 ----
+    def test_screen_show_uses_cjk_font_when_available(self):
+        font = self.tmp / "SourceHanSansCN-Regular.otf"
+        font.write_bytes(b"font")
+        hal = self.make_hal(screen_font=str(font), screen_font_size=24)
+        result = hal.screen_show("小满", "门口有快递", ["确认", "取消"])
+        self.assertTrue(result["rendered"])
+        self.assertEqual(FONTS_LOADED, [("cjk", str(font), 24)])
+        self.assertTrue(DRAW_CALLS)
+        for call in DRAW_CALLS:
+            self.assertEqual(call["kwargs"].get("font"), "cjk")
+            self.assertIsInstance(call["kwargs"].get("color"), tuple)
+
+    def test_screen_show_falls_back_without_font_file(self):
+        hal = self.make_hal(screen_font=str(self.tmp / "missing.otf"))
+        hal.screen_show("小满", "body", [])
+        self.assertEqual(FONTS_LOADED, [])
+        self.assertTrue(DRAW_CALLS)
+        for call in DRAW_CALLS:
+            self.assertNotIn("font", call["kwargs"])
+
+    def test_screen_show_reports_launcher_conflict(self):
+        FakeDisplay.error = RuntimeError("VO init failed")
+        hal = self.make_hal()
+        with self.assertRaises(RuntimeError) as ctx:
+            hal.screen_show("小满", "body", [])
+        self.assertIn("launcher", str(ctx.exception))
+
+    def test_servo_starts_at_home_center_duty(self):
+        self.make_hal()
+        by_id = {p.id: p for p in FakePWM.instances}
+        self.assertEqual(sorted(by_id), [4, 5])
+        self.assertAlmostEqual(by_id[4].duty_value, 7.5)
+        self.assertAlmostEqual(by_id[5].duty_value, 7.5)
+
     def test_imu_event_uses_acc_norm_threshold(self):
         hal = self.make_hal(imu_acc_threshold=0.35, imu_driver="default")
-        FakeIMU.next_read = [0.0, 0.0, 1.0]  # 静止 1g
+        FakeIMU.next_read = [0.0, 0.0, 9.80665]  # 静止 1g（MaixCAM2 返回 m/s²）
         self.assertFalse(hal.imu_event())
-        FakeIMU.next_read = [0.8, 0.0, 0.0]  # 偏差 0.2g，低于阈值
+        FakeIMU.next_read = [0.8 * 9.80665, 0.0, 0.0]  # 偏差 0.2g，低于阈值
         self.assertFalse(hal.imu_event())
-        FakeIMU.next_read = [0.0, 2.0, 0.0]  # 偏差 1g，超阈值
+        FakeIMU.next_read = [0.0, 2.0 * 9.80665, 0.0]  # 偏差 1g，超阈值
         self.assertTrue(hal.imu_event())
         self.assertEqual(FakeIMU.instances[-1].driver, "default")
 

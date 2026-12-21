@@ -2,7 +2,7 @@
 
 OpenBMB「MiniCPM 火种计划 S2」智能硬件赛道参赛项目（[赛道规则](https://openbmb.cn/docs/community/minicpm-spark-program-hardware) · [松果 CAM 产品说明](https://openbmb.cn/docs/hardware/pineacam/introduction)）。把一块松果 CAM 和一个百元二自由度云台，变成能教、能记、能自己动手的家庭具身智能体：**端侧先看，云端再想，技能越用越熟。**
 
-**当前状态（2026-12-16）**：开发板申请已通过、等寄出/签收。不依赖开发板、不依赖 API key 就能跑通五个演示场景（验收 33/33）和 107 项单测。板端代码按 MaixPy v4 官方 API 文档写（松果 CAM 基于 MaixCAM2、跑 Ubuntu 22.04），语音/IMU/预装 YOLO 检测/GPIO 已接线并有假 maix 单测，**未在实板验证**；官方模型 API 与灯光网关端点还没填。投稿要交什么见 [docs/submission.md](docs/submission.md)，进度见 [docs/tasks.md](docs/tasks.md)。
+**当前状态（2026-12-21）**：开发板 **2026-12-21 已到货**（签收次日起 14 个自然日，借用期至 2027-01-04；通过初审即可免费留板），已完成第一轮上板自检（清单与实测记录见 [firmware/README.md](firmware/README.md)）：USB 网口 SSH 可连，`harness_server --with-gate` 在板上跑通，摄像头/屏幕中文/PWM 通道/触摸设备/IMU/预装 YOLO/音频通路已实测；镜头保护膜、舵机方向与限位待现场确认，板子已通过 PC 热点连上外网（`/boot/wifi.*` 持久化）。不依赖开发板、不依赖 API key 就能跑通五个演示场景（验收 33/33）和 114 项单测。官方模型 API、语音端点与灯光网关还没填。投稿要交什么见 [docs/submission.md](docs/submission.md)，进度见 [docs/tasks.md](docs/tasks.md)。
 
 ## 快速开始
 
@@ -12,7 +12,7 @@ OpenBMB「MiniCPM 火种计划 S2」智能硬件赛道参赛项目（[赛道规�
 pip install -r requirements.txt
 python -m agent.cli doctor              # 环境与配置自检
 python -m sim.run_scenarios             # 五个场景端到端，验收 33 / 33
-python -m unittest discover -s tests    # 107 项单测
+python -m unittest discover -s tests    # 114 项单测
 ```
 
 `sim.run_scenarios` 会重置 `data/` 与 `demo/frames/`，并写出 `demo/report-<时间戳>.md`。
@@ -42,7 +42,7 @@ python -m agent.cli export night_check .tmp/cli/night_check.json
 
 ```bash
 python -m firmware.main --stub --seconds 5          # 门控循环，触发才取帧写事件包
-python -m firmware.harness_server --stub --port 8080 # 板端工具服务
+python -m firmware.harness_server --stub --port 8080 --with-gate # 工具服务 + 门控同进程（板上推荐，别另起 main.py）
 XIAOMAN_DEVICE_BACKEND=device XIAOMAN_DEVICE_ENDPOINT=http://127.0.0.1:8080 python -m agent.cli doctor
 python -m agent.cli ingest --port 8090               # 端侧事件包接收端（POST /ingest）
 ```

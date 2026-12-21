@@ -4,16 +4,16 @@ Agent 侧的 BodyBackend 只依赖这里的方法签名，换板子或换 SDK �
 
 - StubHAL：PC 联调用，不碰硬件，按协议回数据；tests/test_device_contract.py 用它
   验证 Agent ↔ 板端的 HTTP 契约。
-- MaixHAL：按 MaixPy v4（MaixCAM2 / AX630C）官方 API 文档写的真实实现，**未在板上验证**。
-  摄像头、云台 PWM、屏幕、音频（maix.audio Recorder/Player）、IMU（maix.ext_dev.imu）、
-  预装 YOLO 检测（maix.nn）、GPIO 都按文档签名写；板上没有 TTS/ASR，播报与听写走
-  config.json 里配置的 OpenAI 兼容端点，未配置时抛 HALNotReady，Agent 侧按失败降级。
-  板到后按 firmware/README.md 的清单逐条实测。
+- MaixHAL：MaixPy v4（MaixCAM2 / AX630C）真实实现；2026-12-21 起在实板上逐项核对：
+  摄像头、屏幕（中文思源黑体）、maix.audio 录音/播放、IMU、预装 YOLO、PWM 通道已实测；
+  板上没有 TTS/ASR，播报与听写走 config.json 里配置的 OpenAI 兼容端点，未配置时抛
+  HALNotReady，Agent 侧按失败降级。
 
 帧的 path 一律给可下载的 URL（http://<板>/frames/<文件名>），
 Agent 侧 DeviceBackend 把帧下载到本地再交给视觉模型。
 """
 import os
+import threading
 import time
 
 try:
@@ -203,7 +203,7 @@ class MaixHAL:
 
         width, height = cfg.get("capture_size", [FRAME_W, FRAME_H])
         self.cam = camera.Camera(width, height)
-        self.disp = display.Display()
+        self.disp = None  # 懒打开：launcher 占用显示时 display.Display() 会抛 VO init failed
         self.ptz = ptz_mod.PTZ()
         self.preset = "home"
         self._gpios = {}
@@ -213,16 +213,27 @@ class MaixHAL:
         self._imu_ok = True
         self._detector = None
         self._detect_ok = True
+        self._font = None
+        self._font_checked = False
+        self._font_path = (cfg.get("screen_font")
+                           or "/maixapp/share/font/SourceHanSansCN-Regular.otf")
+        self._font_size = int(cfg.get("screen_font_size", 24))
+        # 门控线程与 HTTP 工具服务共用同一个 MaixHAL，摄像头/云台/音频/屏幕都要串行访问
+        self._lock = threading.RLock()
 
         servo = cfg.get("servo") or {}
         self._pwm = {}
-        for axis in ("yaw", "pitch"):
-            pin = servo.get("%s_pin" % axis, "A19")
-            pwm_id = int(servo.get("%s_pwm" % axis, 7))
+        defaults = {"yaw": ("B2", 4, ptz_mod.YAW_LIMIT, self.ptz.yaw),
+                    "pitch": ("B3", 5, ptz_mod.PITCH_LIMIT, self.ptz.pitch)}
+        for axis, (pin_default, pwm_default, limit, angle) in defaults.items():
+            pin = servo.get("%s_pin" % axis, pin_default)
+            pwm_id = int(servo.get("%s_pwm" % axis, pwm_default))
             err.check_raise(pinmap.set_pin_function(pin, "PWM%d" % pwm_id),
                             "set pinmap failed: %s" % pin)
+            # 上电先停在当前角度（home=中位 1500µs），别直接打到 500µs 限位
+            home_pulse = ptz_mod.angle_to_pulse_us(angle, limit)
             self._pwm[axis] = pwm.PWM(pwm_id, freq=self.SERVO_FREQ,
-                                      duty=self._duty(ptz_mod.PULSE_MIN_US), enable=True)
+                                      duty=self._duty(home_pulse), enable=True)
 
     @staticmethod
     def _duty(pulse_us):
@@ -248,39 +259,77 @@ class MaixHAL:
         if preset not in self.presets:
             raise ValueError("未知机位 %s" % preset)
         yaw, pitch = self.presets[preset]
-        plan = self.ptz.plan_move(yaw, pitch)
-        self.ptz.apply(plan, self._write_pulse, sleep=self._sleep)
-        self.preset = preset
+        with self._lock:
+            plan = self.ptz.plan_move(yaw, pitch)
+            self.ptz.apply(plan, self._write_pulse, sleep=self._sleep)
+            self.preset = preset
         return {"yaw": plan["to"]["yaw"], "pitch": plan["to"]["pitch"],
                 "elapsed_s": plan["elapsed_s"]}
 
     def ptz_move(self, yaw, pitch, speed=1.0):
-        plan = self.ptz.plan_move(yaw, pitch)
-        self.ptz.apply(plan, self._write_pulse, sleep=self._sleep)
+        with self._lock:
+            plan = self.ptz.plan_move(yaw, pitch)
+            self.ptz.apply(plan, self._write_pulse, sleep=self._sleep)
         return {"yaw": plan["to"]["yaw"], "pitch": plan["to"]["pitch"],
                 "elapsed_s": plan["elapsed_s"]}
 
     def camera_capture(self, preset, burst=1):
         target = preset or self.preset
-        if target != self.preset:
-            self.ptz_goto(target)
-        frames = []
-        for i in range(burst):
-            img = self.cam.read()
-            name = "%s-%s-%d.jpg" % (_stamp(), target, i)
-            img.save(os.path.join(self.frames_dir, name))
-            frames.append(_frame_entry(name, target, self.base_url))
+        with self._lock:
+            if target != self.preset:
+                self.ptz_goto(target)
+            frames = []
+            for i in range(burst):
+                img = self.cam.read()
+                name = "%s-%s-%d.jpg" % (_stamp(), target, i)
+                img.save(os.path.join(self.frames_dir, name))
+                frames.append(_frame_entry(name, target, self.base_url))
         return {"frames": frames, "preset": target}
 
+    def _rgb(self, r, g, b):
+        return self._image.Color.from_rgb(r, g, b)
+
+    def _screen_font(self):
+        """板上系统自带思源黑体，默认字体只有英文；加载失败则退回默认字体。"""
+        if self._font_checked:
+            return self._font
+        self._font_checked = True
+        if not os.path.exists(self._font_path):
+            return None
+        try:
+            self._err.check_raise(
+                self._image.load_font("cjk", self._font_path, size=self._font_size),
+                "load_font failed: %s" % self._font_path)
+            self._font = "cjk"
+        except Exception:
+            self._font = None
+        return self._font
+
+    def _display(self):
+        """首帧显示时才初始化屏幕；系统 launcher 占着显示时给出可操作的报错。"""
+        if self.disp is not None:
+            return self.disp
+        from maix import display
+
+        try:
+            self.disp = display.Display()
+        except Exception as e:
+            raise RuntimeError("屏幕不可用（launcher 占用显示时先 systemctl stop launcher）：%s" % e)
+        return self.disp
+
     def screen_show(self, title, body, buttons):
-        img = self._image.Image(self.disp.width(), self.disp.height(),
-                                self._image.Format.FMT_RGB888)
-        img.draw_string(8, 8, title, color=(255, 255, 255), scale=2)
-        img.draw_string(8, 48, body, color=(200, 200, 200), scale=1)
-        if buttons:
-            img.draw_string(8, self.disp.height() - 32, " / ".join(buttons),
-                            color=(120, 220, 120), scale=2)
-        self.disp.show(img)
+        with self._lock:
+            disp = self._display()
+            img = self._image.Image(disp.width(), disp.height(),
+                                    self._image.Format.FMT_RGB888)
+            font = self._screen_font()
+            extra = {"font": font} if font else {}
+            img.draw_string(8, 8, title, color=self._rgb(255, 255, 255), scale=2, **extra)
+            img.draw_string(8, 72, body, color=self._rgb(200, 200, 200), scale=1, **extra)
+            if buttons:
+                img.draw_string(8, disp.height() - 40, " / ".join(buttons),
+                                color=self._rgb(120, 220, 120), scale=1, **extra)
+            disp.show(img)
         return {"rendered": True}
 
     @staticmethod
@@ -314,13 +363,12 @@ class MaixHAL:
         except Exception:
             return 0.0
 
-    @classmethod
-    def _play_file(cls, path):
+    def _play_file(self, path):
         from maix import audio
 
         player = audio.Player(path=path)
-        player.play()
-        seconds = cls._wav_duration(path)
+        self._err.check_raise(player.play(), "板端音频播放失败")
+        seconds = self._wav_duration(path)
         if seconds > 0:
             time.sleep(min(seconds, 30.0))
 
@@ -340,22 +388,60 @@ class MaixHAL:
         path = self._audio_path("tts", "." + payload["response_format"])
         with open(path, "wb") as fh:
             fh.write(data)
-        self._play_file(path)
+        with self._lock:
+            self._play_file(path)
         return {"ok": True, "path": path, "bytes": len(data)}
+
+    @staticmethod
+    def _pcm_bytes(pcm):
+        if not pcm:
+            return b""
+        if isinstance(pcm, (bytes, bytearray)):
+            return bytes(pcm)
+        if hasattr(pcm, "to_bytes"):
+            return pcm.to_bytes()
+        return bytes(pcm)
+
+    def _mic_recorder(self):
+        """MaixCAM2 的音频输入全进程只能初始化一次：门控听取与语音听写共用这一个非阻塞录音器。"""
+        with self._lock:
+            if self._sound is None:
+                from maix import audio
+
+                rate = int(self.cfg.get("audio_sample_rate", 16000))
+                self._sound = audio.Recorder(sample_rate=rate,
+                                             format=audio.Format.FMT_S16_LE,
+                                             channel=1, block=False)
+                self._sound.reset(True)
+            return self._sound
 
     def mic_listen(self, seconds):
         """板上录音 → 官方 ASR（OpenAI 兼容 /audio/transcriptions）→ 文本。"""
         url = (self.cfg.get("asr_url") or "").strip()
         if not url:
             raise HALNotReady("板端语音识别未接入（config.json 缺 asr_url）")
-        from maix import audio
+        import wave
 
         sample_rate = int(self.cfg.get("audio_sample_rate", 16000))
         path = self._audio_path("mic", ".wav")
-        rec = audio.Recorder(path=path, sample_rate=sample_rate,
-                             format=audio.Format.FMT_S16_LE, channel=1)
-        rec.record(int(float(seconds) * 1000))
-        rec.finish()
+        target = int(float(seconds) * sample_rate * 2)  # 16bit 单声道
+        chunks = []
+        got = 0
+        deadline = time.time() + float(seconds) + 3.0
+        with self._lock:
+            rec = self._mic_recorder()
+            while got < target and time.time() < deadline:
+                pcm = self._pcm_bytes(rec.record(100))
+                if pcm:
+                    chunks.append(pcm)
+                    got += len(pcm)
+                else:
+                    time.sleep(0.02)
+            with wave.open(path, "wb") as wf:
+                wf.setnchannels(1)
+                wf.setsampwidth(2)
+                wf.setframerate(sample_rate)
+                wf.writeframes(b"".join(chunks)[:target])
         text = self._transcribe(path, url)
         # ASR 端点不返回置信度，这里不给编造的数字；调用方只看 text
         return {"text": text, "confidence": 0.0, "path": path}
@@ -423,9 +509,13 @@ class MaixHAL:
 
     # ---- 端侧门控输入 ----
     def small_gray(self, w=32, h=24):
-        img = self.cam.read()
-        gray = img.resize(w, h).to_format(self._image.Format.FMT_GRAYSCALE)
-        return bytes(gray.to_bytes()), img
+        with self._lock:
+            img = self.cam.read()
+            gray = img.resize(w, h)
+            if gray.format() != self._image.Format.FMT_GRAYSCALE:
+                # 已经是灰度图再 to_format 会抛异常（官方 API 文档明确说明）
+                gray = gray.to_format(self._image.Format.FMT_GRAYSCALE)
+            return bytes(gray.to_bytes()), img
 
     def detect(self, img):
         """门控第三路：板上预装/放到板上的 YOLO（MUD 模型），取最高置信度。
@@ -435,19 +525,21 @@ class MaixHAL:
         if img is None or not self._detect_ok:
             return 0.0
         try:
-            if self._detector is None:
-                model_path = (self.cfg.get("detect_model") or "").strip()
-                if not model_path:
-                    self._detect_ok = False
-                    return 0.0
-                from maix import nn
+            with self._lock:
+                if self._detector is None:
+                    model_path = (self.cfg.get("detect_model") or "").strip()
+                    if not model_path:
+                        self._detect_ok = False
+                        return 0.0
+                    from maix import nn
 
-                backend = self.cfg.get("detect_backend", "yolov5")
-                cls = {"yolov5": nn.YOLOv5, "yolo11": nn.YOLO11,
-                       "yolov8": nn.YOLOv8}.get(backend, nn.YOLOv5)
-                self._detector = cls(model_path)
-            objects = self._detector.detect(img, conf_th=float(self.cfg.get("detect_conf_th", 0.3)))
-            return max([float(o.score) for o in objects] or [0.0])
+                    backend = self.cfg.get("detect_backend", "yolov5")
+                    cls = {"yolov5": nn.YOLOv5, "yolo11": nn.YOLO11,
+                           "yolov8": nn.YOLOv8}.get(backend, nn.YOLOv5)
+                    self._detector = cls(model_path)
+                objects = self._detector.detect(
+                    img, conf_th=float(self.cfg.get("detect_conf_th", 0.3)))
+                return max([float(o.score) for o in objects] or [0.0])
         except Exception:
             self._detect_ok = False
             self._detector = None
@@ -458,14 +550,9 @@ class MaixHAL:
         if not self._sound_ok:
             return False
         try:
-            if self._sound is None:
-                from maix import audio
-
-                self._sound = audio.Recorder(sample_rate=16000, format=audio.Format.FMT_S16_LE,
-                                             channel=1, block=False)
-                self._sound.reset(True)
-            pcm = self._sound.record(100)
-            raw = pcm.to_bytes() if hasattr(pcm, "to_bytes") else bytes(pcm or b"")
+            with self._lock:
+                pcm = self._mic_recorder().record(100)
+            raw = self._pcm_bytes(pcm)
             if len(raw) < 2:
                 return False
             import array
@@ -479,17 +566,21 @@ class MaixHAL:
             return False
 
     def imu_event(self):
-        """门控事件路之一：加速度模长偏离 1g 超过阈值算震动；读不到就关掉这一路。"""
+        """门控事件路之一：加速度模长偏离 1g 超过阈值算震动；读不到就关掉这一路。
+
+        MaixCAM2 的 IMU 读数单位是 m/s²（静止时 z 约 9.8），按 9.80665 归一到 g 再比较。
+        """
         if not self._imu_ok:
             return False
         try:
-            if self._imu is None:
-                from maix import ext_dev
+            with self._lock:
+                if self._imu is None:
+                    from maix import ext_dev
 
-                self._imu = ext_dev.imu.IMU(self.cfg.get("imu_driver", "default"))
-            acc = self._imu.read()[:3]
-            norm = (acc[0] ** 2 + acc[1] ** 2 + acc[2] ** 2) ** 0.5
-            return abs(norm - 1.0) >= float(self.cfg.get("imu_acc_threshold", 0.35))
+                    self._imu = ext_dev.imu.IMU(self.cfg.get("imu_driver", "default"))
+                acc = self._imu.read()[:3]
+            norm_g = (acc[0] ** 2 + acc[1] ** 2 + acc[2] ** 2) ** 0.5 / 9.80665
+            return abs(norm_g - 1.0) >= float(self.cfg.get("imu_acc_threshold", 0.35))
         except Exception:
             self._imu_ok = False
             return False

@@ -1,15 +1,20 @@
 {
   "token": "",
-  "base_url": "http://192.168.1.50:8080",
+  "base_url": "http://10.102.168.1:8080",
   "frames_dir": "/root/frames",
   "spool_dir": "/root/spool",
-  "capture_size": [640, 480],
+  "capture_size": [
+    640,
+    480
+  ],
   "burst": 3,
   "interval_s": 0.2,
   "upload_url": "",
   "lamp_gateway": "",
   "audio_dir": "/root/audio",
   "audio_sample_rate": 16000,
+  "screen_font": "/maixapp/share/font/SourceHanSansCN-Regular.otf",
+  "screen_font_size": 24,
   "tts_url": "",
   "tts_api_key": "",
   "tts_model": "VoxCPM2",
@@ -20,22 +25,37 @@
   "imu_driver": "default",
   "imu_acc_threshold": 0.35,
   "sound_peak_threshold": 6000,
-  "detect_model": "",
-  "detect_backend": "yolov5",
+  "detect_model": "/root/models/yolo11n.mud",
+  "detect_backend": "yolo11",
   "detect_conf_th": 0.3,
   "gpio_pins": {},
   "servo": {
-    "yaw_pin": "A19",
-    "yaw_pwm": 7,
-    "pitch_pin": "A17",
-    "pitch_pwm": 6
+    "yaw_pin": "B2",
+    "yaw_pwm": 4,
+    "pitch_pin": "B3",
+    "pitch_pwm": 5
   },
   "presets": {
-    "home": [0.0, 0.0],
-    "door": [-60.0, 10.0],
-    "table": [20.0, -15.0],
-    "kitchen": [70.0, 5.0],
-    "living": [-20.0, 10.0]
+    "home": [
+      0.0,
+      0.0
+    ],
+    "door": [
+      -60.0,
+      10.0
+    ],
+    "table": [
+      20.0,
+      -15.0
+    ],
+    "kitchen": [
+      70.0,
+      5.0
+    ],
+    "living": [
+      -20.0,
+      10.0
+    ]
   },
   "gate": {
     "motion_threshold": 0.05,

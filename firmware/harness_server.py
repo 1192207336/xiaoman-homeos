@@ -21,13 +21,17 @@
 
 PC 联调（假设备）：
     python -m firmware.harness_server --stub --port 8080
-板上：
+板上（门控循环 + 工具服务同进程，推荐）：
+    python harness_server.py --config config.json --with-gate
+板上（只开工具服务，门控不跑）：
     python harness_server.py --config config.json
+同一块板不要同时另起 main.py：两个进程各开一次摄像头/屏幕/PWM 会抢设备。
 """
 import argparse
 import json
 import os
 import socket
+import threading
 
 try:
     from .hal import HALNotReady, MaixHAL, StubHAL
@@ -207,10 +211,31 @@ def build_hal(cfg, stub, port):
     return MaixHAL(cfg)
 
 
+def start_gate(hal, cfg):
+    """在后台线程里跑端侧门控循环，与 HTTP 工具服务共用同一个 HAL。"""
+    try:
+        from .main import run as gate_run
+    except ImportError:  # 板上平铺上传时没有包结构
+        from main import run as gate_run
+
+    stop_event = threading.Event()
+
+    def log(msg):
+        print("[gate] %s" % msg, flush=True)
+
+    thread = threading.Thread(target=gate_run, args=(hal, cfg),
+                              kwargs={"log": log, "stop_event": stop_event},
+                              name="edge-gate", daemon=True)
+    thread.start()
+    return thread, stop_event
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description="小满板端工具服务（device harness）")
     parser.add_argument("--config", default="config.json")
     parser.add_argument("--stub", action="store_true", help="用假设备起服务（PC 联调）")
+    parser.add_argument("--with-gate", action="store_true",
+                        help="同进程后台跑端侧门控循环（板上推荐；不要再另起 main.py）")
     parser.add_argument("--host", default="0.0.0.0")
     parser.add_argument("--port", type=int, default=8080)
     args = parser.parse_args(argv)
@@ -220,7 +245,10 @@ def main(argv=None):
         with open(args.config, encoding="utf-8") as fh:
             cfg = json.load(fh)
     hal = build_hal(cfg, args.stub, args.port)
-    print("harness: %s on %s:%d" % (type(hal).__name__, args.host, args.port))
+    if args.with_gate:
+        start_gate(hal, cfg)
+        print("gate: 门控循环已在后台线程启动")
+    print("harness: %s on %s:%d" % (type(hal).__name__, args.host, args.port), flush=True)
     Harness(hal, token=cfg.get("token", ""), host=args.host, port=args.port).serve_forever()
     return 0
 

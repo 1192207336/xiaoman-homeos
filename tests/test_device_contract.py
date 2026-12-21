@@ -26,7 +26,7 @@ from agent.tools.backends import DeviceBackend  # noqa: E402
 from agent.tools.builtin import build_registry  # noqa: E402
 from agent.tools.registry import ToolContext, ToolError  # noqa: E402
 from firmware.hal import HALNotReady, StubHAL  # noqa: E402
-from firmware.harness_server import Harness  # noqa: E402
+from firmware.harness_server import Harness, start_gate  # noqa: E402
 from firmware.main import run as edge_run  # noqa: E402
 
 
@@ -198,6 +198,20 @@ class EdgeLoopTest(unittest.TestCase):
             package = json.loads(lines[0])
             self.assertEqual(len(package["frames"]), 2)
             self.assertIn("motion", package["gate"]["reasons"])
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_start_gate_shares_hal_and_stops(self):
+        tmp = Path(tempfile.mkdtemp())
+        try:
+            hal = StubHAL(tmp / "frames", "http://127.0.0.1:9")
+            thread, stop = start_gate(hal, {"spool_dir": str(tmp / "spool"),
+                                            "interval_s": 0.01, "burst": 1})
+            time.sleep(0.1)
+            self.assertTrue(thread.is_alive())
+            stop.set()
+            thread.join(timeout=2)
+            self.assertFalse(thread.is_alive())
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
 

@@ -1,6 +1,8 @@
 """端侧主循环：门控 → 只有触发才取帧上传。
 
-    板上：python main.py --config config.json
+    板上单独跑门控：python main.py --config config.json
+    板上同时要工具服务（推荐）：python harness_server.py --config config.json --with-gate
+    （同一块板只起一个进程，两个进程各开一次摄像头/屏幕/PWM 会抢设备）
     PC 联调：python -m firmware.main --stub --seconds 5
 
 触发后把事件包追加到 spool/events.jsonl（帧留在板上，由 harness 的 /frames 提供下载）；
@@ -31,8 +33,8 @@ def _post(url, package, token=""):
         return resp.read()
 
 
-def run(hal, cfg, seconds=None, log=print):
-    """跑门控循环；seconds=None 表示一直跑。返回门控统计。"""
+def run(hal, cfg, seconds=None, log=print, stop_event=None):
+    """跑门控循环；seconds=None 表示一直跑（stop_event 置位也可停）。返回门控统计。"""
     gate = Gate(cfg.get("gate"))
     spool_dir = cfg.get("spool_dir", "spool")
     os.makedirs(spool_dir, exist_ok=True)
@@ -44,6 +46,8 @@ def run(hal, cfg, seconds=None, log=print):
 
     started = time.time()
     while seconds is None or time.time() - started < seconds:
+        if stop_event is not None and stop_event.is_set():
+            break
         small, img = hal.small_gray()
         result = gate.update(small, model_conf=hal.detect(img),
                              sound_event=hal.sound_event(), imu_event=hal.imu_event(),
