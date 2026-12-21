@@ -92,6 +92,20 @@ class DeviceContractTest(unittest.TestCase):
         self.registry.call("gpio.write", {"pin": 3, "value": 1}, self.ctx)
         self.assertEqual(self.hal.gpio[3], 1)
 
+    def test_screen_show_frame_with_bbox_roundtrip(self):
+        obs = self.registry.call("camera.capture", {"preset": "home", "burst": 1}, self.ctx)
+        fid = obs["frames"][0]["id"]
+        shown = self.registry.call("screen.show", {
+            "title": "找到了：手表充电器", "body": "在画面前景下方", "image": fid,
+            "bbox": [0.1, 0.2, 0.3, 0.4], "label": "手表充电器"}, self.ctx)
+        self.assertTrue(shown["rendered"])
+        self.assertEqual(shown["image_frame"], fid)
+        self.assertEqual(shown["bbox"], [0.1, 0.2, 0.3, 0.4])
+        screen = self.hal.screens[-1]
+        self.assertEqual(screen["image"], str(self.hal.frames_dir / (fid + ".jpg")))
+        self.assertEqual(screen["bbox"], [0.1, 0.2, 0.3, 0.4])
+        self.assertEqual(screen["label"], "手表充电器")
+
     def test_lamp_roundtrip(self):
         obs = self.registry.call("lamp.set", {"lamp": "ceiling", "state": "blink"}, self.ctx)
         self.assertEqual(obs["applied"], True)

@@ -5,7 +5,7 @@
 | 角色 | 模型 | 当前实现 | 说明 |
 | --- | --- | --- | --- |
 | 规划与工具调用 | `MiniCPM5-15B-A2.5B` | `OpenAICompatClient`（+ MAP 设备签名）/ `ScriptedClient`（离线替身） | 2026-12-21 真实 API 对话与 `tool_calls` 解析已验证；离线替身只按脚本吐工具调用，**不模拟模型能力** |
-| 场景理解与异常复核 | `MiniCPM-V-4.7-1B`（可选 `MiniCPM-V-4.7-35B-A3B`） | `LLMCloud` / `SimCloud`（带像素校验） | 2026-12-21 真实调用返回 JSON 复核与 evidence；替身读世界状态并逐帧比对，真实模型的证据区域不做像素校验 |
+| 场景理解与异常复核 | `MiniCPM-V-4.7-1B`（可选 `MiniCPM-V-4.7-35B-A3B`） | `LLMCloud` / `SimCloud`（带像素校验） | 2026-12-21 真实调用返回 JSON 复核与 evidence；全图无有效框或 inconclusive 时自动裁四角放大 2 倍重问并把框映射回原图（实测找回贴左下角的剃须刀）；替身读世界状态并逐帧比对，真实模型的证据区域不做像素校验 |
 | 票据字段抽取 | `MiniCPM-OCR-1.0` | `LLMCloud` | 2026-12-21 真实调用返回纯文本键值行，`agent/cloud.py` 兜底解析入库前经 `agent/privacy.py` 脱敏（JSON 契约优先） |
 | 语音交互 / 播报 | `VoxCPM2` / `MiniCPM-o-4.5-Realtime` | 未接 | 平台模型列表可见；板端 `tts_url` / `asr_url` 目前是 plain Bearer，设备级签名或可用 key 待接；Agent 侧按失败降级 |
 | 端侧关键事件预筛 | 板上预装 YOLO11n（`/root/models/yolo11n.mud`，可选 `yolov5s.mud`） | `MaixHAL.detect` | 2026-12-21 实板加载与 `detect()` 跑通（镜头被保护膜挡住时 0 检出）；不够再自训 |
@@ -23,6 +23,7 @@
 
 - 大脑走 OpenAI 兼容端点：`llm.base_url` + `llm.model`，工具调用用 `tools` 字段；视觉用 `chat_vision`（图片以 data URL 传）。普通端点用 `llm.api_key`，MAP 设备绑定用 `llm.map_state_dir`（设备级签名）。
 - 视觉复核必须返回 JSON：`conclusion` / `description` / `abnormal` / `confidence` / `inconclusive` / `evidence[{label, bbox}]`；解析失败抛 `ToolError`，由 Planner 重试或降级。
+- **边缘/暗目标自动裁剪复核**：全图结果没有 4 元 bbox 证据（或 `inconclusive=true`）时，`LLMCloud` 依次裁出左下/右下/左上/右上四个角块（各占 55%×55%，放大 2 倍）重问，命中则把局部 bbox 映射回原图并替换结论/证据，结果带 `recheck` 字段（`triggered`/`hit`/`region`/`regions_tried`）；四次都没命中则保留原结论并记 `recheck.hit=false`。缺 Pillow 或帧不可读时跳过，不影响首轮结论。
 - OCR 优先按 `{"fields": {...}}` 解析；`MiniCPM-OCR-1.0` 实测返回纯文本 `字段：值` 行，`agent/cloud.py` 在后备解析中按键值行提取，同样经 `agent/privacy.py` 脱敏。画面里没有的字段不许编造。
 - 真实模型的证据区域不做像素校验，标 `verified: None`；只有模拟器替身会逐帧比对颜色。**投稿时不能把替身的校验结果说成模型能力。**
 

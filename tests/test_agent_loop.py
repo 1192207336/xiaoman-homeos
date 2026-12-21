@@ -24,7 +24,7 @@ from agent.skills import SkillStore  # noqa: E402
 from agent.teach import describe, propose_skill, register  # noqa: E402
 from agent.tools.builtin import build_registry  # noqa: E402
 from sim.backends import SimBackend, SimCloud  # noqa: E402
-from sim.run_scenarios import PATROL_SCRIPT  # noqa: E402
+from sim.run_scenarios import FIND_CHARGER_SCRIPT  # noqa: E402
 from sim.world import SimObject, World  # noqa: E402
 
 NOW = datetime(2026, 12, 13, 8, 30)
@@ -59,32 +59,39 @@ class LoopTestBase(unittest.TestCase):
         return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line]
 
 
-class PatrolLoopTest(LoopTestBase):
-    def test_patrol_writes_events_and_renders_speech(self):
-        record = self.planner(PATROL_SCRIPT).run("我出门了，帮我看一圈", trigger="voice")
+class FindChargerLoopTest(LoopTestBase):
+    def test_find_charger_writes_event_and_shows_result(self):
+        record = self.planner(FIND_CHARGER_SCRIPT).run("帮我找我的手表充电器", trigger="voice")
         self.assertEqual(record.status, "success")
-        self.assertEqual(len(record.events), 3)
-        self.assertEqual(len(record.steps), 8)
+        self.assertEqual(len(record.events), 1)
+        self.assertEqual(len(record.steps), 4)
         spoken = self.world.speeches[-1]
-        self.assertIn("快递", spoken)
-        self.assertIn("水杯", spoken)
+        self.assertIn("手表充电器", spoken)
         self.assertNotIn("{{", spoken)  # 模板变量必须被真实观察替换
+        screen = self.world.screens[-1]
+        self.assertIn("手表充电器", screen["title"])
+        self.assertIn("手表充电器", screen["body"])
+        # 结果卡展示拍到的原图，并自动带上最近一次视觉证据的红框
+        self.assertTrue(screen["image"] and Path(screen["image"]).exists())
+        self.assertEqual(screen["bbox"], [0.48, 0.62, 0.3, 0.24])
+        self.assertTrue(screen["label"])
 
-    def test_events_carry_evidence_and_ocr(self):
-        record = self.planner(PATROL_SCRIPT).run("我出门了，帮我看一圈")
+    def test_event_carries_evidence(self):
+        record = self.planner(FIND_CHARGER_SCRIPT).run("帮我找我的手表充电器")
         cards = self.memory.all(10)
-        self.assertEqual(len(cards), 3)
-        self.assertTrue(all(c.frame_path and c.bbox for c in cards))
-        door = next(c for c in cards if c.room == "door")
-        self.assertIn("快递", door.summary)
-        # OCR 文本已脱敏入库
-        raw = self.memory.conn.execute(
-            "SELECT ocr_text FROM events WHERE room = 'door'").fetchone()["ocr_text"]
-        self.assertIn("SF", raw)
-        self.assertIn("****", raw)
+        self.assertEqual(len(cards), 1)
+        card = cards[0]
+        self.assertEqual(card.room, "home")
+        self.assertIn("手表充电器", card.summary)
+        self.assertTrue(card.frame_path and card.bbox)
 
     def test_ocr_keeps_both_parcels(self):
-        record = self.planner(PATROL_SCRIPT).run("我出门了，帮我看一圈")
+        script = [
+            {"name": "camera.capture", "arguments": {"preset": "door", "burst": 3}},
+            {"name": "vision.judge", "arguments": {"question": "门口是否有快递", "evidence": True}},
+            {"name": "ocr.extract", "arguments": {"fields": ["快递单号", "收件人", "手机", "地址"]}},
+        ]
+        record = self.planner(script).run("看看门口的快递")
         ocr = next(s for s in record.steps if s.tool == "ocr.extract").observation
         self.assertIn("SF1234567890", ocr["fields"]["快递单号"])
         self.assertIn("SF9876543210", ocr["fields"]["快递单号"])

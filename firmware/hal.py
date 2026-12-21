@@ -135,9 +135,11 @@ class StubHAL:
         ImageDraw.Draw(img).text((16, 16), "STUB %s #%d" % (preset, index), fill=(230, 230, 230))
         img.save(path, quality=85)
 
-    def screen_show(self, title, body, buttons):
-        self.screens.append({"title": title, "body": body, "buttons": list(buttons)})
-        return {"rendered": True}
+    def screen_show(self, title, body, buttons, image=None, bbox=None, label=""):
+        self.screens.append({"title": title, "body": body, "buttons": list(buttons),
+                             "image": image, "bbox": list(bbox) if bbox else [],
+                             "label": label})
+        return {"rendered": True, "image": bool(image)}
 
     def speaker_speak(self, text):
         self.speeches.append(text)
@@ -317,20 +319,111 @@ class MaixHAL:
             raise RuntimeError("屏幕不可用（launcher 占用显示时先 systemctl stop launcher）：%s" % e)
         return self.disp
 
-    def screen_show(self, title, body, buttons):
+    @staticmethod
+    def _wrap_text(text, max_chars, max_lines=6):
+        lines = []
+        for para in str(text).splitlines() or [""]:
+            para = para.strip()
+            if not para:
+                continue
+            while para and len(lines) < max_lines:
+                lines.append(para[:max_chars])
+                para = para[max_chars:]
+            if len(lines) >= max_lines:
+                break
+        return lines or [""]
+
+    @staticmethod
+    def _norm_bbox(bbox):
+        """把归一化 bbox 转成 (x, y, w, h) 并夹到画面内；兼容 0–1000 与 xyxy。"""
+        if not isinstance(bbox, (list, tuple)) or len(bbox) != 4:
+            return None
+        try:
+            vals = [float(v) for v in bbox]
+        except (TypeError, ValueError):
+            return None
+        if max(vals) > 1.0:
+            vals = [v / 1000.0 for v in vals]
+        x, y, w, h = vals
+        if x + w > 1.0001 or y + h > 1.0001:
+            if w > x and h > y:
+                w, h = w - x, h - y
+        x = min(1.0, max(0.0, x))
+        y = min(1.0, max(0.0, y))
+        w = min(1.0 - x, max(0.0, w))
+        h = min(1.0 - y, max(0.0, h))
+        if w <= 0 or h <= 0:
+            return None
+        return x, y, w, h
+
+    def _render_frame_screen(self, disp, title, body, image, bbox, label, font, extra):
+        img = self._image.load(image)
+        if img is None:
+            return None
+        width, height = disp.width(), disp.height()
+        if img.width() != width or img.height() != height:
+            img = img.resize(width, height, self._image.Fit.FIT_FILL)
+        max_chars = max(8, (width - 32) // max(12, self._font_size))
+        bar_h = 104 if body else 60
+        # 顶部信息条不透明，保证标题/结论清晰且不压住下方红框
+        img.draw_rect(0, 0, width, bar_h, color=self._rgb(16, 24, 38), thickness=-1)
+        img.draw_string(16, 10, str(title)[:max_chars], color=self._rgb(255, 255, 255),
+                        scale=1, **extra)
+        if body:
+            img.draw_string(16, 64, self._wrap_text(body, max_chars, max_lines=1)[0],
+                            color=self._rgb(205, 214, 225), scale=1, **extra)
+        box_px = []
+        box = self._norm_bbox(bbox)
+        if box:
+            bx, by, bw, bh = box
+            x0 = max(0, min(width - 1, int(round(bx * width))))
+            y0 = max(0, min(height - 1, int(round(by * height))))
+            x1 = max(x0 + 1, min(width - 1, int(round((bx + bw) * width))))
+            y1 = max(y0 + 1, min(height - 1, int(round((by + bh) * height))))
+            box_px = [x0, y0, x1 - x0, y1 - y0]
+            img.draw_rect(x0, y0, x1 - x0, y1 - y0, color=self._rgb(255, 32, 32),
+                          thickness=5)
+            if label:
+                text = str(label)[:max_chars]
+                pill_w = min(width - x0, 16 + len(text) * self._font_size)
+                pill_h = 36
+                ly = y0 - pill_h if y0 >= pill_h else min(height - pill_h, y0 + 4)
+                img.draw_rect(x0, ly, pill_w, pill_h, color=self._rgb(190, 24, 24),
+                              thickness=-1)
+                img.draw_string(x0 + 8, ly + 2, text, color=self._rgb(255, 255, 255),
+                                scale=1, **extra)
+        disp.show(img)
+        return {"rendered": True, "image": True, "bbox_px": box_px}
+
+    def screen_show(self, title, body, buttons, image=None, bbox=None, label=""):
         with self._lock:
             disp = self._display()
-            img = self._image.Image(disp.width(), disp.height(),
-                                    self._image.Format.FMT_RGB888)
             font = self._screen_font()
             extra = {"font": font} if font else {}
-            img.draw_string(8, 8, title, color=self._rgb(255, 255, 255), scale=2, **extra)
-            img.draw_string(8, 72, body, color=self._rgb(200, 200, 200), scale=1, **extra)
+            # 找到目标时展示固定机位原图，红框圈出模型证据区域
+            if image and os.path.exists(image):
+                try:
+                    rendered = self._render_frame_screen(disp, title, body, image,
+                                                         bbox, label, font, extra)
+                except Exception:
+                    rendered = None
+                if rendered is not None:
+                    return rendered
+            # 显式填背景：不指定颜色时缓冲区可能残留上一帧画面，出现花屏或偏色
+            bg = self._rgb(16, 24, 38)
+            img = self._image.Image(disp.width(), disp.height(),
+                                    self._image.Format.FMT_RGB888, bg)
+            max_chars = max(8, (disp.width() - 32) // max(12, self._font_size))
+            img.draw_string(16, 20, str(title)[:max_chars], color=self._rgb(255, 255, 255),
+                            scale=1, **extra)
+            for i, line in enumerate(self._wrap_text(body, max_chars)):
+                img.draw_string(16, 84 + i * 38, line, color=self._rgb(205, 214, 225),
+                                scale=1, **extra)
             if buttons:
-                img.draw_string(8, disp.height() - 40, " / ".join(buttons),
+                img.draw_string(16, disp.height() - 44, " / ".join(buttons),
                                 color=self._rgb(120, 220, 120), scale=1, **extra)
             disp.show(img)
-        return {"rendered": True}
+        return {"rendered": True, "image": False}
 
     @staticmethod
     def _http(url, data, headers, timeout=20):

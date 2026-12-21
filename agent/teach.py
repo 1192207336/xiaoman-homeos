@@ -16,6 +16,7 @@ from .tools.registry import ToolRegistry
 
 # (关键词, 机位, 检查问题, 实体, id 片段)
 _OBJECTS: List[Tuple[List[str], str, str, str, str]] = [
+    (["手表充电器", "充电器", "充电线"], "home", "画面里有没有白色手表充电器或白色充电线、在什么位置", "手表充电器", "charger"),
     (["门窗", "窗户", "窗", "门"], "door", "门窗是否关闭", "门窗", "door"),
     (["燃气", "煤气", "灶", "火"], "kitchen", "燃气旋钮是否归位、灶上是否有火", "燃气", "gas"),
     (["水杯", "杯子", "水壶"], "table", "水杯是否已收起", "水杯", "cup"),

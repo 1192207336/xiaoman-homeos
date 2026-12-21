@@ -166,6 +166,7 @@ class EvidenceCard:
     frame_path: str = ""
     bbox: List[float] = field(default_factory=list)
     score: float = 0.0
+    skill_id: str = ""
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
@@ -203,6 +204,18 @@ CREATE TABLE IF NOT EXISTS embeddings (
     vec BLOB NOT NULL,
     FOREIGN KEY(event_id) REFERENCES events(id) ON DELETE CASCADE
 );
+CREATE TABLE IF NOT EXISTS corrections (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts TEXT NOT NULL,
+    event_id INTEGER,
+    field TEXT NOT NULL,
+    before TEXT DEFAULT '',
+    after TEXT NOT NULL,
+    source_text TEXT DEFAULT '',
+    skill_id TEXT DEFAULT '',
+    FOREIGN KEY(event_id) REFERENCES events(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_corrections_event ON corrections(event_id);
 """
 
 
@@ -255,10 +268,25 @@ class EventStore:
             event_id=row["id"], ts=row["ts"], room=row["room"], kind=row["kind"],
             entity=row["entity"], summary=row["summary"], confidence=row["confidence"],
             frame_path=row["frame_path"], bbox=bbox, score=round(score, 4),
+            skill_id=row["skill_id"] or "",
         )
+
+    def get_event(self, event_id: int) -> Optional[EvidenceCard]:
+        row = self.conn.execute("SELECT * FROM events WHERE id = ?", (int(event_id),)).fetchone()
+        return self._card(row) if row else None
 
     def all(self, limit: int = 100) -> List[EvidenceCard]:
         rows = self._rows("SELECT * FROM events ORDER BY ts DESC LIMIT ?", (limit,))
+        return [self._card(r) for r in rows]
+
+    def sightings(self, entity: Optional[str] = None, limit: int = 10) -> List[EvidenceCard]:
+        """同一实体的检出历史（按时间倒序），用于空间回放与位置变化判断。"""
+        if entity:
+            rows = self._rows(
+                "SELECT e.* FROM events e JOIN entities x ON x.event_id = e.id"
+                " WHERE x.entity = ? ORDER BY e.ts DESC LIMIT ?", (entity, int(limit)))
+        else:
+            rows = self._rows("SELECT * FROM events ORDER BY ts DESC LIMIT ?", (int(limit),))
         return [self._card(r) for r in rows]
 
     def by_time(self, start: datetime, end: datetime) -> List[EvidenceCard]:
@@ -322,6 +350,62 @@ class EventStore:
                 return name
         return None
 
+    # ---- 纠错与学习 ----
+    def update_event(self, event_id: int, **fields: Any) -> Optional[EvidenceCard]:
+        """改写已有事件并同步实体表与向量；用于用户纠错。"""
+        row = self.conn.execute("SELECT * FROM events WHERE id = ?", (int(event_id),)).fetchone()
+        if row is None:
+            return None
+        allowed = {"entity", "room", "kind", "summary", "confidence"}
+        updates = {k: v for k, v in fields.items() if k in allowed and v is not None}
+        if not updates:
+            return self._card(row)
+        merged = {k: row[k] for k in ("entity", "room", "kind", "summary", "confidence", "ocr_text")}
+        merged.update(updates)
+        sets = ", ".join("%s = ?" % k for k in updates)
+        self.conn.execute("UPDATE events SET %s WHERE id = ?" % sets,
+                          tuple(updates[k] for k in updates) + (int(event_id),))
+        if "entity" in updates:
+            self.conn.execute("DELETE FROM entities WHERE event_id = ?", (int(event_id),))
+            new_entity = str(updates["entity"] or "").strip()
+            if new_entity:
+                self.conn.execute("INSERT INTO entities (event_id, entity) VALUES (?,?)",
+                                  (int(event_id), new_entity))
+        text_for_embedding = " ".join(str(x) for x in [
+            merged["summary"], merged["entity"], merged["room"], merged["kind"], merged["ocr_text"]
+        ] if x)
+        vec = self.embedder.embed(text_for_embedding)
+        self.conn.execute("INSERT OR REPLACE INTO embeddings (event_id, dim, vec) VALUES (?,?,?)",
+                          (int(event_id), len(vec), _pack(vec)))
+        self.conn.commit()
+        return self.get_event(event_id)
+
+    def add_correction(self, ts: datetime, event_id: int, field: str, before: str,
+                       after: str, source_text: str = "", skill_id: str = "") -> int:
+        cur = self.conn.execute(
+            "INSERT INTO corrections (ts, event_id, field, before, after, source_text, skill_id)"
+            " VALUES (?,?,?,?,?,?,?)",
+            (ts.replace(microsecond=0).isoformat(), int(event_id), field, before or "",
+             after or "", source_text, skill_id),
+        )
+        self.conn.commit()
+        return int(cur.lastrowid)
+
+    def corrections(self, limit: int = 50, event_id: Optional[int] = None) -> List[Dict[str, Any]]:
+        sql = "SELECT * FROM corrections"
+        params: List[Any] = []
+        if event_id is not None:
+            sql += " WHERE event_id = ?"
+            params.append(int(event_id))
+        sql += " ORDER BY id DESC LIMIT ?"
+        params.append(int(limit))
+        rows = self._rows(sql, tuple(params))
+        return [{
+            "id": r["id"], "ts": r["ts"], "event_id": r["event_id"], "field": r["field"],
+            "before": r["before"], "after": r["after"], "source_text": r["source_text"],
+            "skill_id": r["skill_id"] or "",
+        } for r in rows]
+
     # ---- 隐私 ----
     def delete_room(self, room: str) -> int:
         cur = self.conn.execute("DELETE FROM events WHERE room = ?", (room,))
@@ -344,9 +428,11 @@ class EventStore:
         total = self.conn.execute("SELECT COUNT(*) c FROM events").fetchone()["c"]
         rooms = self._rows("SELECT room, COUNT(*) c FROM events GROUP BY room ORDER BY c DESC")
         days = self.conn.execute("SELECT MIN(day) a, MAX(day) b FROM events").fetchone()
+        fixes = self.conn.execute("SELECT COUNT(*) c FROM corrections").fetchone()["c"]
         return {
             "events": total,
             "rooms": {r["room"]: r["c"] for r in rooms},
             "first_day": days["a"] or "",
             "last_day": days["b"] or "",
+            "corrections": fixes,
         }

@@ -12,7 +12,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from agent.cloud import LLMCloud, _parse_ocr_fields  # noqa: E402
+from agent.cloud import LLMCloud, _normalize_bbox, _parse_ocr_fields  # noqa: E402
 from agent.llm.base import ChatResult  # noqa: E402
 from agent.tools.registry import ToolError  # noqa: E402
 
@@ -23,6 +23,15 @@ class _FakeClient:
 
     def chat_vision(self, question, images, model=None, system=""):
         return ChatResult(content=self.content, model=model or "")
+
+
+class BboxNormalizeTest(unittest.TestCase):
+    def test_llm_bbox_0_1000_xyxy_to_normalized_xywh(self):
+        self.assertEqual(_normalize_bbox([327, 684, 877, 998]), [0.327, 0.684, 0.55, 0.314])
+
+    def test_normalized_xywh_kept(self):
+        self.assertEqual(_normalize_bbox([0.48, 0.62, 0.3, 0.24]), [0.48, 0.62, 0.3, 0.24])
+        self.assertEqual(_normalize_bbox([0.3, 0.4, 0.8, 0.9]), [0.3, 0.4, 0.5, 0.5])
 
 
 class OcrParseTest(unittest.TestCase):
@@ -51,6 +60,82 @@ class OcrParseTest(unittest.TestCase):
             self.assertEqual(out["backend"], "llm")
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
+
+
+class _StagedClient:
+    def __init__(self, responses):
+        self.responses = list(responses)
+        self.calls = []
+
+    def chat_vision(self, question, images, model=None, system=""):
+        self.calls.append((question, len(images)))
+        content = self.responses.pop(0) if len(self.responses) > 1 else self.responses[0]
+        return ChatResult(content=content, model=model or "")
+
+
+_NEG = ('{"conclusion": "画面中没有剃须刀", "description": "无", "abnormal": false,'
+        ' "confidence": 0.0, "inconclusive": false, "evidence": []}')
+_HIT = ('{"conclusion": "左下角有电动剃须刀", "description": "位于左下角", "abnormal": false,'
+        ' "confidence": 0.8, "inconclusive": false,'
+        ' "evidence": [{"label": "电动剃须刀", "bbox": [0.1, 0.5, 0.3, 0.3]}]}')
+
+
+def _make_frame(tmp):
+    from PIL import Image
+    path = tmp / "frame.jpg"
+    Image.new("RGB", (640, 480), (200, 200, 200)).save(path)
+    return {"id": "f1", "path": str(path), "preset": "home"}
+
+
+class VisionRecheckTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_miss_triggers_corner_crop_and_maps_bbox_back(self):
+        client = _StagedClient([_NEG, _HIT])
+        cloud = LLMCloud(client, vision_model="MiniCPM-V-4.7-1B")
+        out = cloud.vision_judge("有没有剃须刀？", [_make_frame(self.tmp)], evidence=True)
+        self.assertEqual(len(client.calls), 2)
+        self.assertIn("左下角附近裁出的局部放大图", client.calls[1][0])
+        self.assertEqual(out["confidence"], 0.8)
+        self.assertEqual(out["evidence"][0]["bbox"], [0.055, 0.725, 0.165, 0.165])
+        self.assertEqual(out["evidence"][0]["label"], "电动剃须刀")
+        self.assertEqual(out["evidence"][0]["frame_id"], "f1")
+        self.assertEqual(out["recheck"]["hit"], True)
+        self.assertEqual(out["recheck"]["region"], "左下角")
+        self.assertEqual(out["recheck"]["regions_tried"], ["左下角"])
+
+    def test_all_four_corners_miss_keeps_original_conclusion(self):
+        client = _StagedClient([_NEG])
+        cloud = LLMCloud(client, vision_model="MiniCPM-V-4.7-1B")
+        out = cloud.vision_judge("有没有剃须刀？", [_make_frame(self.tmp)], evidence=True)
+        self.assertEqual(len(client.calls), 5)
+        self.assertEqual(out["conclusion"], "画面中没有剃须刀")
+        self.assertEqual(out["evidence"], [])
+        self.assertEqual(out["recheck"],
+                         {"triggered": True, "hit": False,
+                          "regions_tried": ["左下角", "右下角", "左上角", "右上角"]})
+
+    def test_existing_bbox_skips_recheck(self):
+        client = _StagedClient([_HIT])
+        cloud = LLMCloud(client, vision_model="MiniCPM-V-4.7-1B")
+        out = cloud.vision_judge("有没有剃须刀？", [_make_frame(self.tmp)], evidence=True)
+        self.assertEqual(len(client.calls), 1)
+        self.assertNotIn("recheck", out)
+        self.assertEqual(out["evidence"][0]["bbox"], [0.1, 0.5, 0.3, 0.3])
+
+    def test_inconclusive_with_bbox_still_rechecks(self):
+        unsure = ('{"conclusion": "不确定", "description": "被遮挡", "abnormal": false,'
+                  ' "confidence": 0.3, "inconclusive": true,'
+                  ' "evidence": [{"label": "疑似", "bbox": [0.2, 0.2, 0.1, 0.1]}]}')
+        client = _StagedClient([unsure, _NEG])
+        cloud = LLMCloud(client, vision_model="MiniCPM-V-4.7-1B")
+        out = cloud.vision_judge("有没有剃须刀？", [_make_frame(self.tmp)], evidence=True)
+        self.assertEqual(len(client.calls), 5)
+        self.assertEqual(out["recheck"]["hit"], False)
 
 
 if __name__ == "__main__":

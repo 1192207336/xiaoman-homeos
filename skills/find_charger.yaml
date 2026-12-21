@@ -1,0 +1,24 @@
+# 技能模板：固定机位找东西（听到「帮我找我的手表充电器」时执行）。
+skill_id: find_charger
+version: 1
+description: 固定机位找手表充电器：拍到后说出位置并显示证据卡
+trigger:
+  type: voice
+  phrase: 帮我找我的手表充电器
+preconditions:
+  - cloud_online
+steps:
+  - tool: camera.capture
+    args: {preset: home, burst: 3}
+  - tool: vision.judge
+    args: {question: 画面里有没有白色手表充电器或白色充电线？在什么位置？, evidence: true}
+  - tool: screen.show
+    args: {title: 找到了：手表充电器, body: "{{result}}", image: "{{frame0}}"}
+  - tool: speaker.speak
+    args: {text: "帮你找到了：{{result}}", level: info}
+success_criteria:
+  - 「手表充电器」有明确结论
+fallback:
+  - retry_once
+  - notify_human
+source_text: 帮我找我的手表充电器

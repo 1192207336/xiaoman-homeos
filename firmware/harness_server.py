@@ -7,7 +7,8 @@
   POST /tool/ptz/goto        {"preset": "door"}
   POST /tool/ptz/move        {"yaw": -60, "pitch": 10, "speed": 1.0}
   POST /tool/camera/capture  {"preset": "door", "burst": 3}
-  POST /tool/screen/show     {"title": ..., "body": ..., "buttons": [...]}
+  POST /tool/screen/show     {"title": ..., "body": ..., "buttons": [...],
+                              "image": "帧URL或文件名(可选)", "bbox": [x,y,w,h], "label": "..."}
   POST /tool/speaker/speak   {"text": ...}
   POST /tool/mic/listen      {"seconds": 2}
   POST /tool/gpio/write      {"pin": 3, "value": 1}
@@ -55,9 +56,29 @@ def _camera_capture(hal, payload):
     return hal.camera_capture(payload.get("preset"), int(payload.get("burst", 1)))
 
 
+def _resolve_frame_ref(hal, image):
+    """screen/show 的 image 可以是帧 URL、frames/ 相对名或帧文件名，统一落到 frames_dir。"""
+    if not image:
+        return None
+    from urllib.parse import urlparse
+
+    raw = str(image)
+    if raw.startswith("http://") or raw.startswith("https://"):
+        raw = urlparse(raw).path
+    raw = raw.replace("\\", "/")
+    if "/frames/" in raw:
+        raw = raw.rsplit("/frames/", 1)[-1]
+    name = os.path.basename(raw)
+    if not name or name in (".", ".."):
+        raise ValueError("非法帧引用: %r" % image)
+    return os.path.join(hal.frames_dir, name)
+
+
 def _screen_show(hal, payload):
     return hal.screen_show(payload["title"], payload.get("body", ""),
-                           payload.get("buttons") or [])
+                           payload.get("buttons") or [],
+                           image=_resolve_frame_ref(hal, payload.get("image")),
+                           bbox=payload.get("bbox"), label=payload.get("label", ""))
 
 
 def _speaker_speak(hal, payload):

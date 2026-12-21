@@ -19,6 +19,7 @@ from typing import Any, Dict, Optional
 from .cloud import LLMCloud
 from .config import ROOT, Config
 from .console import utf8_stdio
+from .corrections import learn_from_correction
 from .llm import ScriptedClient, build_client
 from .memory import EventStore
 from .planner import Planner
@@ -28,6 +29,7 @@ from .skills import SkillStore
 from .teach import describe, propose_skill, propose_with_llm, register
 from .tools.backends import DeviceBackend
 from .tools.builtin import build_registry
+from .tools.registry import ToolContext
 
 
 class Runtime:
@@ -160,6 +162,83 @@ def cmd_ask(args: argparse.Namespace) -> int:
     for card in result["cards"]:
         print("  证据 #%d %s %s 置信%.2f %s" % (card["event_id"], card["ts"], card["room"],
                                             card["confidence"], card["summary"]))
+    replay = result.get("replay")
+    if replay:
+        print("  回放 #%d 旧帧=%s bbox=%s 位置变化=%s" % (
+            replay["event_id"], replay["frame_path"] or "-", replay["bbox"], replay.get("moved")))
+    rt.close()
+    return 0
+
+
+def cmd_correct(args: argparse.Namespace) -> int:
+    cfg = Config.load(Path(args.config) if args.config else None)
+    now = datetime.fromisoformat(args.now) if args.now else datetime.now()
+    rt = Runtime(cfg, now=now)
+    try:
+        result = learn_from_correction(
+            args.text, rt.memory, event_id=args.event,
+            skill_store=None if args.no_skill else rt.store, registry=rt.registry,
+            now=now, max_steps=cfg.safety.max_steps, quiet_hours=cfg.safety.quiet_hours)
+    except ValueError as e:
+        print("未应用：%s" % e)
+        rt.close()
+        return 1
+    if not result["applied"]:
+        print("未改动：%s（事件 #%d）" % (result.get("message", ""), result["event_id"]))
+        rt.close()
+        return 1
+    print("已纠正事件 #%d：" % result["event_id"])
+    field_labels = {"entity": "标签", "room": "位置"}
+    for c in result["changes"]:
+        print("  %s：「%s」→「%s」（来源 #%d，用户原话：%s）" % (
+            field_labels.get(c["field"], c["field"]), c["before"] or "（空）", c["after"],
+            c["correction_id"], args.text))
+    skill = result.get("skill")
+    if skill:
+        if skill.get("upgraded"):
+            print("技能 %s 升到 v%d（v%d → v%d）：%s" % (
+                skill["skill_id"], skill["version"], skill["previous_version"],
+                skill["version"], "；".join(skill.get("changes", []))))
+            for line in skill.get("diff", []):
+                print("  " + line)
+            print("  旧版保留，可回滚：python -m agent.cli rollback %s %d"
+                  % (skill["skill_id"], skill["previous_version"]))
+        else:
+            print("技能 %s 未改：%s" % (skill.get("skill_id", "-"), skill.get("reason", "")))
+    else:
+        print("未关联技能，仅更新记忆。")
+    rt.close()
+    return 0
+
+
+def cmd_replay(args: argparse.Namespace) -> int:
+    if not args.entity and args.event is None:
+        print("请给出实体名，或用 --event 指定事件编号。")
+        return 2
+    cfg = Config.load(Path(args.config) if args.config else None)
+    rt = Runtime(cfg)
+    ctx = ToolContext(backend=rt.backend, cloud=rt.cloud, config=cfg, memory=rt.memory,
+                      now=lambda: rt.now)
+    payload: Dict[str, Any] = {"show": not args.no_show}
+    if args.entity:
+        payload["entity"] = args.entity
+    if args.event is not None:
+        payload["event_id"] = args.event
+    try:
+        res = rt.registry.call("memory.replay", payload, ctx)
+    except Exception as e:
+        print("回放失败：%s" % e)
+        rt.close()
+        return 1
+    print("回放 #%d · %s · %s · %s" % (res["event_id"], res["ts"], res["room_label"],
+                                     res["age_text"]))
+    print("  %s" % res["summary"])
+    print("  旧帧：%s（%s） bbox=%s" % (
+        res["frame_path"] or "-", "存在" if res["frame_exists"] else "缺失", res["bbox"]))
+    if res.get("moved"):
+        trail = " → ".join("%s@%s" % (h["room_label"], h["ts"]) for h in res["history"])
+        print("  历史位置：%s" % trail)
+    print("  屏幕回放：%s" % ("已显示" if res.get("shown") else "跳过"))
     rt.close()
     return 0
 
@@ -259,6 +338,19 @@ def build_parser() -> argparse.ArgumentParser:
     a.add_argument("question")
     a.add_argument("--top-k", type=int, default=3)
     a.set_defaults(func=cmd_ask)
+
+    c = sub.add_parser("correct", help="用一句话纠正最近一条记忆，关联技能会升版")
+    c.add_argument("text")
+    c.add_argument("--event", type=int, help="要纠正的事件编号，缺省最近一条")
+    c.add_argument("--now", help="指定时间（ISO），用于复现")
+    c.add_argument("--no-skill", action="store_true", help="只改记忆，不升版技能")
+    c.set_defaults(func=cmd_correct)
+
+    rp = sub.add_parser("replay", help="回放某实体/事件最后一次出现的旧帧与红框")
+    rp.add_argument("entity", nargs="?")
+    rp.add_argument("--event", type=int)
+    rp.add_argument("--no-show", action="store_true", help="不调用屏幕，只返回回放信息")
+    rp.set_defaults(func=cmd_replay)
 
     sub.add_parser("skills", help="列出技能与版本").set_defaults(func=cmd_skills)
     sub.add_parser("runs", help="汇总执行日志").set_defaults(func=cmd_runs)

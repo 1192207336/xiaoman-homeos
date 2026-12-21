@@ -81,8 +81,13 @@ class World:
         return targets
 
     def default_home(self) -> "World":
-        """出门巡检场景：门口两件快递、茶几上水杯，门窗与燃气正常。"""
+        """演示用的家：固定机位拍得到手表充电器，其余机位留着门窗、快递、水杯与燃气。"""
         self.reset()
+        self.add(SimObject(
+            kind="charger", label="CHARGER", preset="home",
+            bbox=(0.48, 0.62, 0.30, 0.24), color=(250, 250, 250),
+            status_text="白色手表充电器在画面前景下方", entity="手表充电器", abnormal=False,
+        ))
         self.add(SimObject(
             kind="door_state", label="DOOR", preset="door",
             bbox=(0.05, 0.20, 0.28, 0.62), color=(60, 140, 80),

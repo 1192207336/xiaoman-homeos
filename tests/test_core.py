@@ -174,6 +174,14 @@ class SkillValidationTest(unittest.TestCase):
         leave = propose_skill("每天早上 8 点出门前检查水杯", self.reg)
         self.assertTrue(leave.skill_id.startswith("leave_"))
 
+    def test_find_charger_skill_uses_fixed_camera(self):
+        skill = propose_skill("帮我找我的手表充电器", self.reg)
+        self.assertEqual(skill.skill_id, "manual_charger")
+        self.assertEqual(skill.trigger["type"], "manual")
+        camera_steps = [s["args"] for s in skill.steps if s["tool"] == "camera.capture"]
+        self.assertEqual(camera_steps[0]["preset"], "home")
+        self.assertIn("手表充电器", describe(skill))
+
     def test_leaving_phrase_is_not_a_door_check(self):
         """「出门」里的「门」不该被当成要检查的门窗。"""
         skill = propose_skill("每天早上 8 点出门前检查水杯", self.reg)

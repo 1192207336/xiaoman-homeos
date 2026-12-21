@@ -13,8 +13,9 @@ import uuid
 from datetime import datetime
 from typing import Any, Dict, List
 
+from ..replay import build_replay
 from ..safety import in_quiet_hours
-from .registry import ToolContext, ToolRegistry, ToolSpec, ToolValidationError
+from .registry import ToolContext, ToolError, ToolRegistry, ToolSpec, ToolValidationError
 
 PRESETS = ["home", "door", "table", "kitchen", "living"]
 PRESET_LABELS = {
@@ -69,10 +70,64 @@ def _camera_capture(args: Dict[str, Any], ctx: ToolContext) -> Dict[str, Any]:
     return {"frames": frames, "preset": raw.get("preset"), "burst": len(frames)}
 
 
+def _last_evidence(ctx: ToolContext) -> Dict[str, Any]:
+    """最近一次 vision.judge 里第一条带 bbox 的证据，供结果卡画红框。"""
+    for call in reversed(ctx.calls):
+        if call.get("tool") != "vision.judge":
+            continue
+        for ev in (call.get("result") or {}).get("evidence") or []:
+            if isinstance(ev, dict) and len(ev.get("bbox") or []) == 4:
+                return ev
+    return {}
+
+
 def _screen_show(args: Dict[str, Any], ctx: ToolContext) -> Dict[str, Any]:
-    result = ctx.backend.screen_show(args["title"], args["body"], args.get("buttons", []))
+    image = args.get("image", "")
+    bbox = args.get("bbox")
+    label = args.get("label", "")
+    image_path = None
+    if image:
+        frame = ctx.frame(image)
+        # 真机用帧 URL，模拟器用本地帧路径；板端 harness 会落到 frames_dir
+        image_path = frame.get("remote_path") or frame.get("path", "")
+    if bbox is None and image_path:
+        ev = _last_evidence(ctx)
+        bbox = ev.get("bbox")
+        if not label:
+            label = ev.get("label", "")
+    result = ctx.backend.screen_show(args["title"], args["body"], args.get("buttons", []),
+                                     image=image_path, bbox=bbox, label=label)
     return {"shown": True, "title": args["title"], "buttons": args.get("buttons", []),
+            "image_frame": image, "bbox": list(bbox) if bbox else [], "label": label,
             "rendered": result.get("rendered", False)}
+
+
+def _memory_replay(args: Dict[str, Any], ctx: ToolContext) -> Dict[str, Any]:
+    """回放最后一次检出：只读记忆库，把旧帧与红框重新显示在屏幕上。"""
+    if ctx.memory is None:
+        raise ToolError("记忆库不可用，无法回放")
+    entity = args.get("entity", "")
+    event_id = args.get("event_id")
+    if not entity and event_id is None:
+        raise ToolValidationError("memory.replay 需要 entity 或 event_id")
+    replay = build_replay(ctx.memory, entity=entity or None, event_id=event_id, now=_now(ctx))
+    if replay is None:
+        raise ToolValidationError("记忆库里没有找到可回放的记录")
+    replay["shown"] = False
+    if args.get("show", True):
+        image = replay["frame_path"] if replay.get("frame_exists") else ""
+        bbox = replay.get("bbox") or None
+        label = (replay.get("label") or "")[:16]
+        title = ("回放：%s" % replay["label"])[:24]
+        body = ("%s · %s · %s" % (replay["age_text"], replay["room_label"],
+                                  replay["summary"]))[:120]
+        result = ctx.backend.screen_show(title, body, [], image=image or None,
+                                         bbox=bbox, label=label)
+        replay["shown"] = True
+        replay["rendered"] = result.get("rendered", False)
+        replay["screen"] = {"title": title, "body": body, "image": image,
+                            "bbox": bbox or [], "label": label}
+    return replay
 
 
 def _speaker_speak(args: Dict[str, Any], ctx: ToolContext) -> Dict[str, Any]:
@@ -187,7 +242,8 @@ def build_registry() -> ToolRegistry:
     ))
     reg.register(ToolSpec(
         name="screen.show",
-        description="在 2.4 寸屏上显示状态卡，可带确认/取消按钮。",
+        description=("在 2.4 寸屏上显示状态卡，可带确认/取消按钮；传入 image=frame_id 时"
+                     "全屏展示该帧，并用红框圈出最近一次 vision.judge 的证据区域（可用 bbox 覆盖）。"),
         parameters={
             "type": "object",
             "properties": {
@@ -195,11 +251,33 @@ def build_registry() -> ToolRegistry:
                 "body": {"type": "string", "maxLength": 120},
                 "buttons": {"type": "array", "items": {"type": "string", "maxLength": 8},
                             "maxItems": 3},
+                "image": {"type": "string", "description": "可选，camera.capture 返回的 frame_id"},
+                "bbox": {"type": "array", "items": {"type": "number", "minimum": 0, "maximum": 1},
+                         "minItems": 4, "maxItems": 4,
+                         "description": "可选，归一化 [x,y,w,h]；缺省取最近一次视觉证据"},
+                "label": {"type": "string", "maxLength": 16, "description": "可选，红框标签"},
             },
             "required": ["title", "body"],
             "additionalProperties": False,
         },
         handler=_screen_show,
+    ))
+    reg.register(ToolSpec(
+        name="memory.replay",
+        description=("从记忆库回放某实体或某条记录最后一次出现的现场帧与红框证据，并在屏幕上显示；"
+                     "只读记忆、不改变环境。返回时间、房间、旧帧路径与历史位置。"),
+        parameters={
+            "type": "object",
+            "properties": {
+                "entity": {"type": "string", "minLength": 1, "maxLength": 24,
+                           "description": "实体名，如「护照」；缺省用 event_id"},
+                "event_id": {"type": "integer", "minimum": 1,
+                             "description": "事件编号；与 entity 二选一"},
+                "show": {"type": "boolean", "description": "是否在屏幕上显示旧帧证据卡，默认 true"},
+            },
+            "additionalProperties": False,
+        },
+        handler=_memory_replay,
     ))
     reg.register(ToolSpec(
         name="speaker.speak",

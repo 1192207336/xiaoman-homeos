@@ -92,7 +92,8 @@ class Planner:
 
     # ---------------- 提示 ----------------
     def build_system_prompt(self, goal: str, trigger: str, skills: List[Skill],
-                            memory_hits: List[Dict[str, Any]], preset: str) -> str:
+                            memory_hits: List[Dict[str, Any]], preset: str,
+                            corrections: Optional[List[Dict[str, Any]]] = None) -> str:
         tools = "\n".join(
             "- %s：%s 参数 %s" % (s["function"]["name"], s["function"]["description"],
                                  json.dumps(s["function"]["parameters"].get("properties", {}),
@@ -104,6 +105,11 @@ class Planner:
         mem_lines = "\n".join(
             "- [%s %s 置信%.2f] %s" % (c["ts"], c["room"], c["confidence"], c["summary"])
             for c in memory_hits) or "（无相关记忆）"
+        corr_lines = "\n".join(
+            "- [%s] %s：「%s」→「%s」（用户原话：%s）" % (
+                c.get("ts", ""), "标签" if c.get("field") == "entity" else "位置",
+                c.get("before", ""), c.get("after", ""), c.get("source_text", ""))
+            for c in (corrections or [])) or "（暂无）"
         safety = self.config.safety
         return (
             "你是「小满」，一台家庭具身智能体的规划器。你通过工具看、转、说、显示、听。\n\n"
@@ -111,16 +117,18 @@ class Planner:
             "【当前事件】\n触发方式：%s\n目标：%s\n当前机位：%s\n现在：%s\n\n"
             "【技能摘要】\n%s\n\n"
             "【记忆检索结果】\n%s\n\n"
+            "【用户纠正】\n%s\n\n"
             "【安全约束】\n"
             "1. 只能调用工具清单里的工具，不得编造工具名或参数。\n"
             "2. 单任务最多 %d 步；单步失败重试不超过 %d 次。\n"
-            "3. 动作仅限「看、转、说、显示、听」；不得尝试开锁、关阀等改变物理世界的操作，"
+            "3. 动作仅限「看、转、说、显示、听、回放」；不得尝试开锁、关阀等改变物理世界的操作，"
             "这类请求直接说明做不到。\n"
             "4. 静默时段 %s 内不主动播报（urgent 除外）。\n"
             "5. 无证据不下结论：判断画面必须调用 vision.judge 并保留证据区域。\n"
             "6. 无法完成时播报进度并推送人工确认，不允许静默失败。\n"
             % (tools, trigger, goal, preset, self.now_fn().replace(microsecond=0).isoformat(),
-               skill_lines, mem_lines, safety.max_steps, safety.max_step_retries, safety.quiet_hours)
+               skill_lines, mem_lines, corr_lines, safety.max_steps, safety.max_step_retries,
+               safety.quiet_hours)
         )
 
     # ---------------- 执行 ----------------
@@ -134,7 +142,7 @@ class Planner:
             record.skill_version = skill.version
 
         ctx = ToolContext(backend=self._backend, cloud=self._cloud, config=self.config,
-                          now=self.now_fn)
+                          memory=self.memory, now=self.now_fn)
         if budget_exceeded(self._calls_today, self.config.safety.daily_call_budget):
             record.status = _STATUS_DEGRADED
             record.failure_reason = "今日云端调用已达上限 %d，切为仅本地告警" % self.config.safety.daily_call_budget
@@ -146,7 +154,9 @@ class Planner:
         if self.memory:
             hits = [c.to_dict() for c in self.memory.retrieve(memory_query or goal, self.now_fn(),
                                                               top_k=4)["cards"]]
-        system = self.build_system_prompt(goal, trigger, skills, hits, ctx.current_preset)
+        corrections = self.memory.corrections(limit=5) if self.memory else []
+        system = self.build_system_prompt(goal, trigger, skills, hits, ctx.current_preset,
+                                          corrections=corrections)
         messages: List[Dict[str, Any]] = [
             {"role": "system", "content": system},
             {"role": "user", "content": goal},
@@ -225,7 +235,7 @@ class Planner:
                            skill_id=skill.skill_id, skill_version=skill.version,
                            started=started.replace(microsecond=0).isoformat())
         ctx = ToolContext(backend=self._backend, cloud=self._cloud, config=self.config,
-                          now=self.now_fn)
+                          memory=self.memory, now=self.now_fn)
 
         for name in skill.preconditions:
             if not self._backend.check_precondition(name):

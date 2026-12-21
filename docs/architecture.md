@@ -7,8 +7,9 @@
  摄像头 → 门控(gating.py)            Planner(plan→act→observe)          MiniCPM5-15B  规划/工具调用
    触发才取帧 → 事件包                ├─ 工具白名单 registry             MiniCPM-V     场景理解/复核
  云台(ptz.py) ← PWM                   ├─ 技能库 skills（版本化）          MiniCPM-OCR   票据字段
+        ├─ 技能库 skills（版本化）          MiniCPM-OCR   票据字段
  harness_server.py ←── HTTP ─────────┤  事件记忆库 memory（时间+向量+实体）
-   /tool/*  /frames/*                 ├─ 事件接收 ingest（POST /ingest）
+   /tool/*  /frames/*                 ├─ 事件接收 ingest（POST /ingest）· 纠错 / 回放
  事件包 ──── POST /ingest ────────────┴─ 自评 review → 补丁 → 升版/回滚
 ```
 
@@ -17,10 +18,10 @@
 | 目录 | 职责 | 关键文件 |
 | --- | --- | --- |
 | `firmware/` | 端侧：门控、云台、硬件抽象、工具服务 | `gating.py` `ptz.py` `hal.py` `harness_server.py` `main.py` |
-| `agent/` | 大脑：规划、工具、技能、记忆、自评、问答、事件接收 | `planner.py` `tools/` `skills.py` `memory.py` `review.py` `qa.py` `teach.py` `ingest.py` `cli.py` |
-| `sim/` | 模拟器：合成帧 + 带像素校验的云端替身，五个场景端到端 | `world.py` `camera.py` `backends.py` `run_scenarios.py` |
-| `skills/` | 技能模板（YAML，运行时转 JSON 版本化存储） | `night_check.yaml` `leave_patrol.yaml` |
-| `tests/` | 单测 + 板端契约测试 + 事件接收测试 | `test_core.py` `test_agent_loop.py` `test_device_contract.py` `test_ingest.py` |
+| `agent/` | 大脑：规划、工具、技能、记忆、纠错、回放、自评、问答、事件接收 | `planner.py` `tools/` `skills.py` `memory.py` `corrections.py` `replay.py` `review.py` `qa.py` `teach.py` `ingest.py` `cli.py` |
+| `sim/` | 模拟器：合成帧 + 带像素校验的云端替身，六个场景端到端 | `world.py` `camera.py` `backends.py` `run_scenarios.py` |
+| `skills/` | 技能模板（YAML，运行时转 JSON 版本化存储） | `night_check.yaml` `find_charger.yaml` |
+| `tests/` | 单测 + 板端契约测试 + 事件接收 + 纠错回放测试 | `test_core.py` `test_agent_loop.py` `test_device_contract.py` `test_ingest.py` `test_corrections_replay.py` |
 
 ## 工具层：唯一的安全边界
 
@@ -28,11 +29,11 @@
 
 - 只有注册过的工具能被调用，模型编造的工具名直接记为失败步骤（`工具 'lock.open' 不在白名单内`）。
 - 参数按 JSON Schema 子集校验：类型、必填、枚举、范围、数组长度、`additionalProperties: false`。
-- 动作有五类：**看**（`camera.capture` / `vision.judge` / `ocr.extract`）、**转**（`ptz.goto` / `ptz.move`）、**说**（`speaker.speak` / `notify.push`）、**显示与听**（`screen.show` / `mic.listen` / `gpio.write`）、**灯**（`lamp.set`）。前四类只感知不改变环境。
+- 动作有五类：**看**（`camera.capture` / `vision.judge` / `ocr.extract`）、**转**（`ptz.goto` / `ptz.move`）、**说**（`speaker.speak` / `notify.push`）、**显示与听**（`screen.show` / `mic.listen` / `gpio.write`）、**灯**（`lamp.set`）。前四类只感知不改变环境；另有只读的 `memory.replay` 回放旧帧与红框，不写入新事件。
 
 灯光放行是 2026-12-14 的决定（官方创作方向①要求「联动灯、空调等已有设备」），但收了三道锁：参数只接受预设灯位与 `on/off/blink`（无亮度、无颜色，`additionalProperties: false`）；除关灯外必须挂 `when` 条件，`validate_skill` 拦下无条件开灯的技能；板端未配 `lamp_gateway` 时 `MaixHAL.lamp_set` 抛 `HALNotReady`，映射成 501，由 Agent 侧按失败降级处理。开锁、关阀这类动作根本不注册。
 
-`ToolContext` 在一次运行里携带身体后端、云端后端、配置、已取帧与当前机位，所以 `vision.judge` 默认用最近一次拍摄、`camera.capture` 带 `preset` 时内部先转云台（省一次工具往返）。
+`ToolContext` 在一次运行里携带身体后端、云端后端、配置、事件记忆库、已取帧与当前机位，所以 `vision.judge` 默认用最近一次拍摄、`camera.capture` 带 `preset` 时内部先转云台（省一次工具往返）。
 
 ## 规划闭环
 
@@ -67,16 +68,33 @@
 2. `propose_patch`：低置信 → 关键帧 burst +2 并加一步「重拍 + 复判」（复判沿用原检查项所在机位）；云台失败 → 补 `ptz_ready` 前置检查并加 `fixed_preset` 降级；缺证据 → 强制 `evidence: true` 并加 `notify_human`。
 3. 补丁通过校验后版本号 +1；**连续两次失败**则标记 `needs_human_confirm`，不再自动改。
 
+### 纠错即学习
+
+`agent/corrections.py` 把用户的一句纠正（「不是手表充电器，是剃须刀，在茶几上」「位置不对，在茶几上」）落成可追溯修改：
+
+- 解析纠正后的实体与房间（支持「是 B 不是 A」「不对，那是我的 X」「应该叫 X」等口语），改写命中的事件并同步实体索引、向量与摘要；之后 `qa.py` 问答直接命中新标签/新房间。
+- 每次改写写入 `corrections` 表：事件编号、字段、原值、新值、用户原话、时间、关联技能编号；按房间删除记忆时随外键级联清理。
+- 若该事件来自某个技能，替换技能描述与步骤参数里的旧标签、把拍摄机位改到新房间，经 `validate_skill` 校验后版本 +1，保留 diff 与 `stats.corrections`，旧版仍可 `rollback`。
+- 最近 5 条纠正会注入规划器系统提示的 `【用户纠正】` 段，后续任务不会重犯同类误认。
+
 ## 事件记忆库
 
-`agent/memory.py`：SQLite 三张表（`events` / `entities` / `embeddings`）。
+`agent/memory.py`：SQLite 四张表（`events` / `entities` / `embeddings` / `corrections`）。
 
 - 检索顺序：时间解析（今天/昨天/最近 N 天/上周/本周/N月N日/时段）→ 语义 Top-K → 时间衰减 + 房间过滤重排。
 - 嵌入用本地确定性字符 n-gram（`HashEmbedder`，384 维、L2 归一），不依赖外部服务；换 bge-small 只需实现 `Embedder`。
 - 事件带关键帧路径与证据 bbox；OCR 文本入库前脱敏（手机、姓名、地址）。
-- 隐私：按房间删、按时间段删、清空，级联清理实体与向量。
+- 隐私：按房间删、按时间段删、清空，级联清理实体、向量与纠正记录。
 
 `agent/qa.py` 的回溯问答：先按实体命中「最后一次检出」，否则走语义检索；**没有时间词也没有实体命中时要求问句真的提到记录内容**，否则回答「没有找到相关记录」，避免把无关记录端上来。回答必须附证据卡。
+
+### 空间记忆回放
+
+`agent/replay.py` 与 `memory.replay` 工具把「只查文字」升级为「回放旧画面」：
+
+- 按实体名或事件编号取最后一次记录，返回旧帧路径（及是否存在）、原证据 bbox、房间与年龄；超过 24 小时标 `stale`，实体位置有变化时标 `moved` 并附最近 5 次历史位置。
+- `memory.replay` 只读：把归档旧帧与原红框重新显示到屏幕（「回放：实体名」结果卡），不新增事件记录。
+- 问答结果附带同一份回放载荷；旧记录（>24h）会在回答末尾提醒「可能已被移动，可回放旧帧或重新拍照确认」。
 
 ## 端侧：门控与身体
 
@@ -105,7 +123,7 @@
 | --- | --- | --- |
 | 大脑 | `ScriptedClient`（按脚本吐工具调用，`offline=True`） | `OpenAICompatClient`（urllib + 退避重试 + 视觉 data URL） |
 | 身体 | `SimBackend`（合成帧、故障注入） | `DeviceBackend`（HTTP → harness） |
-| 云端理解 | `SimCloud`（读世界状态 + 逐帧像素校验证据） | `LLMCloud`（JSON 契约提示词；真实模型证据标 `verified: None`） |
+| 云端理解 | `SimCloud`（读世界状态 + 逐帧像素校验证据） | `LLMCloud`（JSON 契约提示词；真实模型证据标 `verified: None`；无有效框时自动裁四角放大复核并把框映射回原图） |
 
 `SimCloud` 不是把答案写死：证据区域要拿回合成帧上做颜色比对，被遮挡就如实给低置信度与 `inconclusive`。
 

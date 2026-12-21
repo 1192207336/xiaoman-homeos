@@ -71,8 +71,8 @@ def render(world: World, preset: str, index: int = 0, unocclude: bool = False) -
         if obj.occluded and not unocclude:
             cx, cy = (x0 + x1) // 2, (y0 + y1) // 2
             hw, hh = max(4, (x1 - x0) // 3), max(4, (y1 - y0) // 3)
-            # 遮挡物用浅灰纸箱色，与各物体声明色差异都大于校验容差
-            draw.rectangle([cx - hw, cy - hh, cx + hw, cy + hh], fill=(205, 205, 205))
+            # 遮挡物用中灰纸箱色，与白色充电器及各物体声明色差异都大于校验容差
+            draw.rectangle([cx - hw, cy - hh, cx + hw, cy + hh], fill=(150, 150, 150))
         label_y = y0 - 18 if y0 > 22 else y1 + 4
         draw.text((x0, label_y), obj.label, fill=(20, 20, 20), font=_font(14))
 

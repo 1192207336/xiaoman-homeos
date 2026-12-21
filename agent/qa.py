@@ -10,6 +10,7 @@ from datetime import datetime
 from typing import Any, Dict, List, Optional
 
 from .memory import EventStore
+from .replay import build_replay
 from .tools.builtin import PRESET_LABELS
 
 # 问句里的功能字/疑问字，不算「提到了这件事」
@@ -44,9 +45,10 @@ def answer(question: str, memory: EventStore, llm: Any = None, now: Optional[dat
 
     if not cards:
         return {"question": question, "answer": "没有找到相关记录。", "cards": [],
-                "entity": entity or "", "source": "empty"}
+                "entity": entity or "", "source": "empty", "replay": None}
 
-    text = _template_answer(entity, cards, time_label)
+    replay = build_replay(memory, event_id=cards[0].event_id, now=now)
+    text = _template_answer(entity, cards, time_label, replay)
     source = "template"
 
     if llm is not None and not getattr(llm, "offline", False):
@@ -64,10 +66,11 @@ def answer(question: str, memory: EventStore, llm: Any = None, now: Optional[dat
             pass  # 模型不可用就用模板答案，不影响有据可查
 
     return {"question": question, "answer": text, "entity": entity or "",
-            "cards": [c.to_dict() for c in cards], "source": source}
+            "cards": [c.to_dict() for c in cards], "source": source, "replay": replay}
 
 
-def _template_answer(entity: Optional[str], cards: List[Any], time_label: str) -> str:
+def _template_answer(entity: Optional[str], cards: List[Any], time_label: str,
+                     replay: Optional[Dict[str, Any]] = None) -> str:
     best = cards[0]
     try:
         when = datetime.fromisoformat(best.ts).strftime("%Y-%m-%d %H:%M")
@@ -78,4 +81,7 @@ def _template_answer(entity: Optional[str], cards: List[Any], time_label: str) -
     head = "%s看到%s是在 %s，位置：%s（置信度 %.2f）。" % (
         time_label or "最近一次", subject, when, room, best.confidence)
     evidence = "；".join("#%d %s" % (c.event_id, c.summary) for c in cards)
-    return head + "依据：" + evidence + "。"
+    tail = ""
+    if replay and replay.get("stale"):
+        tail = "注意：该记录已是旧画面（%s），物体可能已被移动，可回放旧帧或重新拍照确认。" % replay["age_text"]
+    return head + "依据：" + evidence + "。" + tail

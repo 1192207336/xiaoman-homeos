@@ -32,7 +32,9 @@ class BodyBackend:
     def camera_capture(self, preset: Optional[str], burst: int = 1) -> Dict[str, Any]:
         raise NotImplementedError
 
-    def screen_show(self, title: str, body: str, buttons: List[str]) -> Dict[str, Any]:
+    def screen_show(self, title: str, body: str, buttons: List[str],
+                    image: Optional[str] = None, bbox: Optional[List[float]] = None,
+                    label: str = "") -> Dict[str, Any]:
         raise NotImplementedError
 
     def speaker_speak(self, text: str) -> Dict[str, Any]:
@@ -161,12 +163,21 @@ class DeviceBackend(BodyBackend):
             for frame in result.get("frames") or []:
                 url = frame.get("path", "")
                 if url.startswith("http://") or url.startswith("https://"):
+                    frame["remote_path"] = url
                     frame["path"] = str(self._download(url, frame.get("id", "")))
         return result
 
-    def screen_show(self, title: str, body: str, buttons: List[str]) -> Dict[str, Any]:
-        return self._call(self._ROUTES["screen_show"],
-                          {"title": title, "body": body, "buttons": buttons})
+    def screen_show(self, title: str, body: str, buttons: List[str],
+                    image: Optional[str] = None, bbox: Optional[List[float]] = None,
+                    label: str = "") -> Dict[str, Any]:
+        payload: Dict[str, Any] = {"title": title, "body": body, "buttons": buttons}
+        if image:
+            payload["image"] = image
+        if bbox:
+            payload["bbox"] = list(bbox)
+        if label:
+            payload["label"] = label
+        return self._call(self._ROUTES["screen_show"], payload)
 
     def speaker_speak(self, text: str) -> Dict[str, Any]:
         return self._call(self._ROUTES["speaker_speak"], {"text": text})

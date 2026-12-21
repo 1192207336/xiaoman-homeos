@@ -92,6 +92,7 @@ class ToolContext:
     backend: Any  # BodyBackend：ptz/camera/screen/speaker/mic/gpio
     cloud: Any  # CloudBackend：vision.judge / ocr.extract
     config: Any
+    memory: Any = None  # EventStore：给只读回放工具用
     frames: Dict[str, Dict[str, Any]] = field(default_factory=dict)  # frame_id -> frame 元数据
     last_frames: List[str] = field(default_factory=list)  # 最近一次 capture 的 frame_id
     current_preset: str = "home"

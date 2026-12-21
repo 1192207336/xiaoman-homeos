@@ -1,4 +1,4 @@
-"""五个演示场景端到端跑通。
+"""六个演示场景端到端跑通。
 
 不依赖开发板，也不依赖 API key：身体用模拟器，云端理解用带像素校验的替身，
 规划用脚本化后端。场景里的结论都来自合成帧与事件库，不是写死的文本。
@@ -14,6 +14,7 @@ from typing import Any, Callable, Dict, List, Optional
 
 from agent.config import ROOT, Config
 from agent.console import utf8_stdio
+from agent.corrections import learn_from_correction
 from agent.llm.scripted import ScriptedClient
 from agent.memory import EventStore
 from agent.planner import Planner, RunRecord
@@ -32,15 +33,13 @@ DEMO_DIR = ROOT / "demo"
 FRAMES_DIR = DEMO_DIR / "frames"
 
 # ---------------- 场景脚本（替代大模型逐步决策） ----------------
-PATROL_SCRIPT = [
-    {"name": "camera.capture", "arguments": {"preset": "door", "burst": 3}, "say": "先看门口"},
-    {"name": "vision.judge", "arguments": {"question": "门口是否有快递", "evidence": True}},
-    {"name": "ocr.extract", "arguments": {"fields": ["快递单号", "收件人", "手机", "地址"]}},
-    {"name": "camera.capture", "arguments": {"preset": "table", "burst": 3}, "say": "再看茶几"},
-    {"name": "vision.judge", "arguments": {"question": "水杯是否已收起", "evidence": True}},
-    {"name": "camera.capture", "arguments": {"preset": "kitchen", "burst": 3}, "say": "最后看厨房"},
-    {"name": "vision.judge", "arguments": {"question": "燃气旋钮是否归位、灶上是否有火", "evidence": True}},
-    {"name": "speaker.speak", "arguments": {"text": "出门巡检完成：{{result}}", "level": "info"}},
+FIND_CHARGER_SCRIPT = [
+    {"name": "camera.capture", "arguments": {"preset": "home", "burst": 3}, "say": "固定机位拍一张"},
+    {"name": "vision.judge", "arguments": {
+        "question": "画面里有没有白色手表充电器或白色充电线？在什么位置？", "evidence": True}},
+    {"name": "screen.show", "arguments": {"title": "找到了：手表充电器", "body": "{{result}}",
+                                          "image": "{{frame0}}"}},
+    {"name": "speaker.speak", "arguments": {"text": "帮你找到了：{{result}}", "level": "info"}},
 ]
 
 ALARM_SCRIPT = [
@@ -112,48 +111,56 @@ def _lines(record: RunRecord) -> List[str]:
     return out
 
 
-# ---------------- 场景 1：出门巡检 ----------------
-def scenario_patrol(ctx: Ctx) -> Dict[str, Any]:
+# ---------------- 场景 1：帮忙找我的手表充电器 ----------------
+def scenario_find_charger(ctx: Ctx) -> Dict[str, Any]:
     now = datetime(2026, 12, 13, 8, 30)
     ctx.world.default_home()
+    ctx.world.screens = []
+    ctx.world.speeches = []
     before = len(ctx.memory.all(500))
-    record = ctx.planner(PATROL_SCRIPT, now).run("我出门了，帮我看一圈", trigger="voice")
+    record = ctx.planner(FIND_CHARGER_SCRIPT, now).run("帮我找我的手表充电器", trigger="voice")
     after = ctx.memory.all(500)
     new_events = after[:len(after) - before]
 
     spoken = ctx.world.speeches[-1] if ctx.world.speeches else ""
-    ocr_step = next((s for s in record.steps if s.tool == "ocr.extract" and s.ok), None)
-    ocr_fields = (ocr_step.observation or {}).get("fields", {}) if ocr_step else {}
+    screen = ctx.world.screens[-1] if ctx.world.screens else {}
 
-    # 重复执行稳定性：同一世界再跑一遍，结论应一致
-    record2 = ctx.planner(PATROL_SCRIPT, now + timedelta(minutes=1)).run("我出门了，帮我看一圈")
+    # 重复执行稳定性：同一世界再问一遍，结论应一致
+    record2 = ctx.planner(FIND_CHARGER_SCRIPT, now + timedelta(minutes=1)).run("帮我找我的手表充电器")
     conclusions_1 = [s.observation.get("conclusion") for s in record.steps
                      if s.tool == "vision.judge" and s.ok]
     conclusions_2 = [s.observation.get("conclusion") for s in record2.steps
                      if s.tool == "vision.judge" and s.ok]
 
-    ctx.check("事件库新增 3 条含关键帧与时间戳的事件", len(new_events) == 3,
+    ctx.check("事件库新增 1 条含关键帧与时间戳的事件", len(new_events) == 1,
               "实际 %d 条" % len(new_events))
     ctx.check("关键帧与证据区域落盘", all(e.frame_path and e.bbox for e in new_events),
               "; ".join("%s bbox=%s" % (e.room, e.bbox) for e in new_events))
-    ctx.check("播报包含水杯与快递", "水杯" in spoken and "快递" in spoken, spoken)
-    ctx.check("OCR 字段已脱敏", bool(ocr_fields) and "*" in json.dumps(ocr_fields, ensure_ascii=False),
-              json.dumps(ocr_fields, ensure_ascii=False))
-    ctx.check("云台按门口→茶几→厨房转动", [m["preset"] for m in ctx.world.moves[-3:]] ==
-              ["door", "table", "kitchen"], str([m["preset"] for m in ctx.world.moves[-3:]]))
-    ctx.check("重复执行结论一致", conclusions_1 == conclusions_2 and len(conclusions_1) == 3,
+    ctx.check("结论指出手表充电器的位置", bool(conclusions_1) and "手表充电器" in conclusions_1[0]
+              and "下方" in conclusions_1[0], "；".join(conclusions_1))
+    ctx.check("屏幕上显示证据卡", "充电器" in (screen.get("title") or "")
+              and "手表充电器" in (screen.get("body") or ""),
+              json.dumps(screen, ensure_ascii=False))
+    screen_image = Path(screen.get("image") or "")
+    ctx.check("结果卡展示原图并用红框标出目标",
+              bool(screen.get("image")) and screen_image.exists()
+              and screen.get("bbox") == [0.48, 0.62, 0.3, 0.24] and bool(screen.get("label")),
+              "image=%s bbox=%s label=%s" % (screen.get("image"), screen.get("bbox"),
+                                             screen.get("label")))
+    ctx.check("播报包含手表充电器", "手表充电器" in spoken, spoken)
+    ctx.check("重复执行结论一致", conclusions_1 == conclusions_2 and len(conclusions_1) == 1,
               "；".join(conclusions_1))
 
     body = {
-        "输入": "「我出门了，帮我看一圈」",
+        "输入": "「帮我找我的手表充电器」",
         "步骤": _lines(record),
+        "屏幕": screen,
         "播报": spoken,
         "新增事件": [{"ts": e.ts, "room": e.room, "summary": e.summary, "confidence": e.confidence}
                  for e in new_events],
-        "OCR": ocr_fields,
         "status": record.status,
     }
-    ctx.section("场景 1 · 出门巡检", body)
+    ctx.section("场景 1 · 帮忙找我的手表充电器", body)
     return body
 
 
@@ -307,6 +314,107 @@ def scenario_recall(ctx: Ctx) -> Dict[str, Any]:
         "确认动作": _lines(record),
     }
     ctx.section("场景 4 · 语音回溯", body)
+    return body
+
+
+# ---------------- 场景 6：纠错即学习 + 空间记忆回放 ----------------
+def scenario_correct_replay(ctx: Ctx) -> Dict[str, Any]:
+    """用户纠正一次识别结果：记忆与技能一起改；再回放旧帧，标出位置变化。"""
+    now = datetime(2026, 12, 13, 9, 0)
+    ctx.world.default_home()
+    ctx.world.screens = []
+    ctx.world.speeches = []
+    ctx.world.add(SimObject(
+        kind="razor", label="RAZOR", preset="living",
+        bbox=(0.30, 0.40, 0.16, 0.15), color=(90, 90, 120),
+        status_text="剃须刀在客厅书架上", entity="剃须刀",
+    ))
+    # 更早一次在客厅见过剃须刀，作为空间历史
+    seen = datetime(2026, 12, 12, 18, 0)
+    ctx.planner([
+        {"name": "camera.capture", "arguments": {"preset": "living", "burst": 2}},
+        {"name": "vision.judge", "arguments": {"question": "画面里有没有剃须刀", "evidence": True}},
+    ], seen).run("记录客厅", trigger="schedule")
+
+    skill = propose_skill("帮我找我的手表充电器", ctx.registry, ctx.store, now=now)
+    registered = register(skill, ctx.store, ctx.registry, confirmed=True,
+                          max_steps=ctx.config.safety.max_steps,
+                          quiet_hours=ctx.config.safety.quiet_hours, now=now)
+    rec = ctx.planner(FIND_CHARGER_SCRIPT, now).run("帮我找我的手表充电器",
+                                                    trigger="voice", skill=registered)
+    event_id = rec.events[0]
+    before = ctx.memory.get_event(event_id)
+
+    fixed = learn_from_correction(
+        "不是手表充电器，是剃须刀，在茶几上", ctx.memory, event_id=event_id,
+        skill_store=ctx.store, registry=ctx.registry, now=now + timedelta(minutes=2),
+        max_steps=ctx.config.safety.max_steps, quiet_hours=ctx.config.safety.quiet_hours)
+    after = ctx.memory.get_event(event_id)
+    answered = answer("我的剃须刀放哪了", ctx.memory, llm=None, now=now + timedelta(minutes=5))
+
+    skill_info = fixed.get("skill") or {}
+    v2 = ctx.store.load(registered.skill_id)
+    v2_judge = next(s for s in v2.steps if s["tool"] == "vision.judge")
+    v2_capture = next(s for s in v2.steps if s["tool"] == "camera.capture")
+    back = ctx.store.rollback(registered.skill_id, 1)
+    v1_restored = ctx.store.load(registered.skill_id, 1)
+    v1_capture = next(s for s in v1_restored.steps if s["tool"] == "camera.capture")
+
+    replay_now = now + timedelta(days=2)
+    ctx.world.screens = []
+    replay_rec = ctx.planner([
+        {"name": "memory.replay", "arguments": {"entity": "剃须刀"}},
+    ], replay_now).run("回放一下上次看到剃须刀的位置")
+    replay_obs = replay_rec.observation("memory.replay") or {}
+    screen = ctx.world.screens[-1] if ctx.world.screens else {}
+    stale_answer = answer("我的剃须刀还在吗", ctx.memory, llm=None, now=replay_now)
+
+    ctx.check("用户纠错改写记忆并留下来源记录",
+              fixed.get("applied") and after.entity == "剃须刀" and after.room == "table"
+              and len(ctx.memory.corrections(event_id=event_id)) == 2,
+              "before=%s/%s after=%s/%s corrections=%d" % (
+                  before.entity, before.room, after.entity, after.room,
+                  len(ctx.memory.corrections(event_id=event_id))))
+    ctx.check("纠错后问答命中新实体与新位置",
+              answered.get("entity") == "剃须刀" and "茶几" in answered.get("answer", ""),
+              answered.get("answer", ""))
+    ctx.check("关联技能按纠错升版并给出 diff",
+              bool(skill_info.get("upgraded")) and skill_info.get("version") == 2
+              and any("steps:" in line or "description:" in line for line in skill_info.get("diff", [])),
+              "；".join(skill_info.get("changes", [])) or json.dumps(skill_info, ensure_ascii=False)[:120])
+    ctx.check("纠错后的技能改标签与机位",
+              "剃须刀" in v2_judge["args"]["question"] and "手表充电器" not in v2_judge["args"]["question"]
+              and v2_capture["args"]["preset"] == "table",
+              "question=%s preset=%s" % (v2_judge["args"]["question"], v2_capture["args"]["preset"]))
+    ctx.check("旧版技能保留可回滚", back.version == 1 and v1_capture["args"]["preset"] == "home",
+              "v%d preset=%s" % (back.version, v1_capture["args"]["preset"]))
+    ctx.check("回放旧帧并带原红框、标出位置变化",
+              replay_obs.get("event_id") == event_id
+              and replay_obs.get("bbox") == before.bbox
+              and screen.get("image") == before.frame_path
+              and screen.get("bbox") == before.bbox
+              and bool(replay_obs.get("moved")),
+              "event=%s bbox=%s screen_image=%s moved=%s" % (
+                  replay_obs.get("event_id"), replay_obs.get("bbox"),
+                  bool(screen.get("image")), replay_obs.get("moved")))
+    ctx.check("超过一天的旧记录提醒可能已移动",
+              bool(replay_obs.get("stale")) and "可能已被移动" in stale_answer.get("answer", ""),
+              stale_answer.get("answer", ""))
+
+    body = {
+        "输入": "「不是手表充电器，是剃须刀，在茶几上」",
+        "纠错前": {"entity": before.entity, "room": before.room, "summary": before.summary},
+        "纠错后": {"entity": after.entity, "room": after.room, "summary": after.summary},
+        "来源记录": ctx.memory.corrections(event_id=event_id),
+        "问答": answered.get("answer", ""),
+        "技能升版": skill_info,
+        "回放": {k: replay_obs.get(k) for k in
+               ("event_id", "ts", "room", "age_text", "stale", "moved", "frame_path",
+                "frame_exists", "bbox", "history")},
+        "屏幕": screen,
+        "旧记录提醒": stale_answer.get("answer", ""),
+    }
+    ctx.section("场景 6 · 纠错即学习 + 空间记忆回放", body)
     return body
 
 
@@ -491,7 +599,7 @@ def _write_report(ctx: Ctx, started: datetime, elapsed: float) -> Path:
     DEMO_DIR.mkdir(parents=True, exist_ok=True)
     passed = sum(1 for c in ctx.checks if c["ok"])
     lines = [
-        "# 小满 · 四场景演示报告",
+        "# 小满 · 场景演示报告",
         "",
         "- 生成时间：%s" % started.replace(microsecond=0).isoformat(),
         "- 耗时：%.2f s" % elapsed,
@@ -525,10 +633,11 @@ def main(argv: Optional[List[str]] = None) -> int:
     FRAMES_DIR.mkdir(parents=True, exist_ok=True)
 
     ctx = Ctx()
-    scenario_patrol(ctx)
+    scenario_find_charger(ctx)
     scenario_teach(ctx)
     scenario_alarm(ctx)
     scenario_recall(ctx)
+    scenario_correct_replay(ctx)
     scenario_lamp(ctx)
     scenario_guardrails(ctx)
     elapsed = time.perf_counter() - t0

@@ -19,6 +19,7 @@ from .world import PRESET_ANGLES, STATUS_KINDS, World
 
 # 问题关键词 → 关心的物体类别；absent 为「没看到」时的说法
 _QUESTION_TARGETS = [
+    (["手表充电器", "充电器", "充电线"], ["charger"], "未在画面中找到手表充电器"),
     (["门窗", "窗户", "门"], ["door_state"], "未看到门，无法确认门窗状态"),
     (["燃气", "煤气", "灶", "火"], ["gas"], "未看到燃气灶，无法确认"),
     (["水杯", "杯子", "水壶"], ["cup"], "未发现水杯"),
@@ -104,9 +105,13 @@ class SimBackend(BodyBackend):
             })
         return {"frames": frames, "preset": target}
 
-    def screen_show(self, title: str, body: str, buttons: List[str]) -> Dict[str, Any]:
-        self.world.screens.append({"title": title, "body": body, "buttons": list(buttons)})
-        return {"rendered": True}
+    def screen_show(self, title: str, body: str, buttons: List[str],
+                    image: Optional[str] = None, bbox: Optional[List[float]] = None,
+                    label: str = "") -> Dict[str, Any]:
+        self.world.screens.append({"title": title, "body": body, "buttons": list(buttons),
+                                   "image": image, "bbox": list(bbox) if bbox else [],
+                                   "label": label})
+        return {"rendered": True, "image": bool(image)}
 
     def speaker_speak(self, text: str) -> Dict[str, Any]:
         self.world.speeches.append(text)

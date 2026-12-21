@@ -6,11 +6,12 @@
 from __future__ import annotations
 
 import base64
+import io
 import json
 import mimetypes
 import re
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Tuple
 
 from .llm.base import LLMError
 from .privacy import redact_fields
@@ -43,10 +44,30 @@ def _extract_json(text: str) -> Dict[str, Any]:
     m = re.search(r"\{.*\}", text or "", re.S)
     if not m:
         raise ToolError("模型未返回 JSON: %s" % (text or "")[:200])
+    chunk = m.group(0)
     try:
-        return json.loads(m.group(0))
+        return json.loads(chunk)
     except json.JSONDecodeError as e:
-        raise ToolError("模型返回的 JSON 不合法: %s" % e) from e
+        try:
+            return json.loads(re.sub(r",\s*([}\]])", r"\1", chunk))
+        except json.JSONDecodeError as e2:
+            raise ToolError("模型返回的 JSON 不合法: %s" % e2) from e2
+
+
+def _normalize_bbox(bbox: Any) -> List[float]:
+    """模型常把 bbox 写成 0–1000 的 [x1,y1,x2,y2]；统一成 0–1 的 [x,y,w,h]。"""
+    if not isinstance(bbox, list) or len(bbox) != 4:
+        return []
+    try:
+        vals = [float(v) for v in bbox]
+    except (TypeError, ValueError):
+        return []
+    if max(vals) > 1.0:
+        vals = [v / 1000.0 for v in vals]
+    x1, y1, x2, y2 = vals
+    if x2 > x1 and y2 > y1 and (x1 + x2 > 1.0 or y1 + y2 > 1.0):
+        vals = [x1, y1, x2 - x1, y2 - y1]
+    return [round(min(1.0, max(0.0, v)), 4) for v in vals]
 
 
 def _parse_ocr_fields(text: str) -> Dict[str, str]:
@@ -74,37 +95,130 @@ def _parse_ocr_fields(text: str) -> Dict[str, str]:
     return {}
 
 
+# 全图漏检边缘/偏暗小目标时，按四角裁出局部放大图复核（归一化 x,y,w,h，角块重叠 0.1）
+_RECHECK_REGIONS: List[Tuple[str, float, float, float, float]] = [
+    ("左下角", 0.0, 0.45, 0.55, 0.55),
+    ("右下角", 0.45, 0.45, 0.55, 0.55),
+    ("左上角", 0.0, 0.0, 0.55, 0.55),
+    ("右上角", 0.45, 0.0, 0.55, 0.55),
+]
+
+
+def _crop_tiles(path: str) -> List[Tuple[str, Tuple[float, float, float, float], str]]:
+    """把原图四个角裁出并放大 2 倍，返回 (区域名, 归一化区域, data url)。缺 Pillow/读图失败返回 []。"""
+    try:
+        from PIL import Image
+    except Exception:
+        return []
+    p = Path(path or "")
+    if not p.exists():
+        return []
+    try:
+        with Image.open(p) as src:
+            img = src.convert("RGB")
+            w, h = img.size
+            out = []
+            for name, rx, ry, rw, rh in _RECHECK_REGIONS:
+                box = (int(round(rx * w)), int(round(ry * h)),
+                       int(round((rx + rw) * w)), int(round((ry + rh) * h)))
+                tile = img.crop(box)
+                tile = tile.resize((tile.width * 2, tile.height * 2), Image.LANCZOS)
+                buf = io.BytesIO()
+                tile.save(buf, format="JPEG", quality=90)
+                url = "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode("ascii")
+                out.append((name, (rx, ry, rw, rh), url))
+            return out
+    except Exception:
+        return []
+
+
+def _has_bbox_evidence(result: Dict[str, Any]) -> bool:
+    return any(isinstance(ev, dict) and len(ev.get("bbox") or []) == 4
+               for ev in result.get("evidence") or [])
+
+
 class LLMCloud(CloudBackend):
     def __init__(self, client: Any, vision_model: str = "", ocr_model: str = ""):
         self.client = client
         self.vision_model = vision_model or None
         self.ocr_model = ocr_model or self.vision_model
 
-    def vision_judge(self, question: str, frames: List[Dict[str, Any]], evidence: bool = True) -> Dict[str, Any]:
-        urls = [_data_url(f.get("path", "")) for f in frames]
-        prompt = question if evidence else question + "（不需要给出证据区域）"
+    def _ask_judge(self, prompt: str, urls: List[str]) -> Dict[str, Any]:
         try:
             res = self.client.chat_vision(prompt, urls, model=self.vision_model, system=_JUDGE_SYSTEM)
         except LLMError as e:
             raise ToolError("视觉模型调用失败: %s" % e) from e
-        raw = _extract_json(res.content)
+        return _extract_json(res.content)
+
+    def _recheck_crop(self, frame: Dict[str, Any], result: Dict[str, Any]) -> Dict[str, Any]:
+        """全图没给出有效框时，裁四角放大重问；命中则把框映射回原图并替换结论。"""
+        tiles = _crop_tiles(frame.get("path", ""))
+        if not tiles:
+            return result
+        tried: List[str] = []
+        for name, (rx, ry, rw, rh), url in tiles:
+            tried.append(name)
+            prompt = (
+                "这是从原图%s附近裁出的局部放大图。原问题：%s。"
+                "画面角落、边缘或暗处的物体可能是答案：只要它像目标或同类设备，就把它当成候选，"
+                "在 conclusion 里写明它是什么（如「疑似XX」），并在 evidence 给出它在当前局部图中的"
+                "归一化 [x,y,w,h] 与标签；完全不像才给空数组。"
+                % (name, result.get("question", ""))
+            )
+            try:
+                raw = self._ask_judge(prompt, [url])
+            except ToolError:
+                continue
+            mapped: List[Dict[str, Any]] = []
+            for item in raw.get("evidence") or []:
+                if not isinstance(item, dict):
+                    continue
+                bbox = _normalize_bbox(item.get("bbox") or [])
+                if len(bbox) != 4:
+                    continue
+                bx, by, bw, bh = bbox
+                mapped.append({
+                    "frame_id": frame.get("id", ""),
+                    "bbox": [round(min(1.0, max(0.0, rx + bx * rw)), 4),
+                             round(min(1.0, max(0.0, ry + by * rh)), 4),
+                             round(min(1.0, max(0.0, bw * rw)), 4),
+                             round(min(1.0, max(0.0, bh * rh)), 4)],
+                    "label": str(item.get("label", "")),
+                    "verified": None,
+                    "recheck_region": name,
+                })
+            if mapped:
+                out = dict(result)
+                out.update({
+                    "conclusion": str(raw.get("conclusion", "")),
+                    "description": str(raw.get("description", "")) + "（经%s局部放大复核）" % name,
+                    "abnormal": bool(raw.get("abnormal", False)),
+                    "confidence": float(raw.get("confidence", 0.0) or 0.0),
+                    "inconclusive": False,
+                    "evidence": mapped,
+                    "kind": str(raw.get("kind", result.get("kind", "check"))),
+                    "entity": str(raw.get("entity", result.get("entity", ""))),
+                    "recheck": {"triggered": True, "hit": True, "region": name, "regions_tried": tried},
+                })
+                return out
+        result["recheck"] = {"triggered": True, "hit": False, "regions_tried": tried}
+        return result
+
+    def vision_judge(self, question: str, frames: List[Dict[str, Any]], evidence: bool = True) -> Dict[str, Any]:
+        urls = [_data_url(f.get("path", "")) for f in frames]
+        prompt = question if evidence else question + "（不需要给出证据区域）"
+        raw = self._ask_judge(prompt, urls)
         ev = raw.get("evidence") or []
         normalized = []
         for item in ev:
             if not isinstance(item, dict):
                 continue
             bbox = item.get("bbox") or []
-            if isinstance(bbox, list) and len(bbox) == 4:
-                try:
-                    bbox = [round(float(v), 4) for v in bbox]
-                except (TypeError, ValueError):
-                    bbox = []
-            else:
-                bbox = []
+            bbox = _normalize_bbox(bbox)
             normalized.append({"frame_id": frames[0].get("id", "") if frames else "",
                               "bbox": bbox, "label": str(item.get("label", "")),
                               "verified": None})  # 真实模型的证据未经像素校验
-        return {
+        result = {
             "question": question,
             "conclusion": str(raw.get("conclusion", "")),
             "description": str(raw.get("description", "")),
@@ -118,6 +232,9 @@ class LLMCloud(CloudBackend):
             "entity": str(raw.get("entity", "")),
             "backend": "llm",
         }
+        if evidence and frames and (result["inconclusive"] or not _has_bbox_evidence(result)):
+            result = self._recheck_crop(frames[0], result)
+        return result
 
     def ocr_extract(self, frame: Dict[str, Any], fields: List[str]) -> Dict[str, Any]:
         url = _data_url(frame.get("path", ""))

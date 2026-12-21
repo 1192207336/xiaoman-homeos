@@ -31,14 +31,23 @@ class FakeBytes(bytes):
 
 
 DRAW_CALLS = []
+RECT_CALLS = []
+LOADED_IMAGES = []
 FONTS_LOADED = []
 
 
 class FakeImage:
-    def __init__(self, w=640, h=480, fmt=1):
+    def __init__(self, w=640, h=480, fmt=1, color=None):
         self.w = w
         self.h = h
         self.fmt = fmt
+        self.color = color
+
+    def width(self):
+        return self.w
+
+    def height(self):
+        return self.h
 
     def format(self):
         return self.fmt
@@ -58,6 +67,10 @@ class FakeImage:
         DRAW_CALLS.append({"args": args, "kwargs": kwargs})
         return self
 
+    def draw_rect(self, *args, **kwargs):
+        RECT_CALLS.append({"args": args, "kwargs": kwargs})
+        return self
+
     def save(self, path):
         with open(path, "wb") as fh:
             fh.write(b"FAKEJPG")
@@ -66,6 +79,13 @@ class FakeImage:
 def _fake_load_font(name, path, size=16):
     FONTS_LOADED.append((name, path, size))
     return 0
+
+
+def _fake_load_image(path, fmt=None):
+    LOADED_IMAGES.append(path)
+    if not Path(path).exists():
+        return None
+    return FakeImage(640, 480, 1)
 
 
 class FakeCamera:
@@ -220,6 +240,8 @@ def _install_fake_maix():
     FakeIMU.error = None
     FakeDisplay.error = None
     DRAW_CALLS.clear()
+    RECT_CALLS.clear()
+    LOADED_IMAGES.clear()
     FONTS_LOADED.clear()
 
     def mod(name, **attrs):
@@ -230,9 +252,10 @@ def _install_fake_maix():
 
     fmt = types.SimpleNamespace(FMT_RGB888=1, FMT_GRAYSCALE=2)
     m_time = mod("maix.time", sleep_ms=lambda ms: None)
-    m_image = mod("maix.image", Image=lambda w, h, f: FakeImage(w, h, f),
+    m_image = mod("maix.image", Image=lambda w, h, f, color=None: FakeImage(w, h, f, color),
                   Format=fmt, Fit=types.SimpleNamespace(FIT_CONTAIN=0, FIT_FILL=1),
                   Color=types.SimpleNamespace(from_rgb=lambda r, g, b: (r, g, b)),
+                  load=_fake_load_image,
                   load_font=_fake_load_font, set_default_font=lambda name: 0)
     m_camera = mod("maix.camera", Camera=FakeCamera)
     m_display = mod("maix.display", Display=FakeDisplay)
@@ -410,6 +433,20 @@ class MaixHALTest(unittest.TestCase):
         for call in DRAW_CALLS:
             self.assertEqual(call["kwargs"].get("font"), "cjk")
             self.assertIsInstance(call["kwargs"].get("color"), tuple)
+        self.assertEqual(hal.disp.last.color, (16, 24, 38))  # 必须先填背景
+        self.assertEqual(DRAW_CALLS[0]["args"][1], 20)
+        self.assertEqual(DRAW_CALLS[1]["args"][1], 84)  # 正文与标题分开，不重叠
+
+    def test_screen_show_wraps_long_body(self):
+        hal = self.make_hal(screen_font="/maixapp/share/font/SourceHanSansCN-Regular.otf")
+        body = "画面中有一根白色充电线，位于前景底部，连接着物体。" * 2
+        hal.screen_show("找到了：手表充电器", body, [])
+        body_calls = DRAW_CALLS[1:]
+        self.assertGreaterEqual(len(body_calls), 2)
+        ys = [c["args"][1] for c in body_calls]
+        self.assertEqual(ys, [84 + i * 38 for i in range(len(ys))])
+        for call in body_calls:
+            self.assertLessEqual(len(call["args"][2]), 25)
 
     def test_screen_show_falls_back_without_font_file(self):
         hal = self.make_hal(screen_font=str(self.tmp / "missing.otf"))
@@ -425,6 +462,48 @@ class MaixHALTest(unittest.TestCase):
         with self.assertRaises(RuntimeError) as ctx:
             hal.screen_show("小满", "body", [])
         self.assertIn("launcher", str(ctx.exception))
+
+    def test_screen_show_frame_draws_red_bbox_and_label(self):
+        frame = self.tmp / "222144-home-0.jpg"
+        frame.write_bytes(b"jpg")
+        font = self.tmp / "SourceHanSansCN-Regular.otf"
+        font.write_bytes(b"font")
+        hal = self.make_hal(screen_font=str(font), screen_font_size=24)
+        result = hal.screen_show("找到了：手表充电器", "画面中有一根白色充电线，位于前景底部",
+                                 [], image=str(frame), bbox=[0.326, 0.684, 0.55, 0.314],
+                                 label="白色充电线")
+
+        self.assertTrue(result["rendered"])
+        self.assertTrue(result["image"])
+        self.assertEqual(result["bbox_px"], [209, 328, 352, 151])
+        self.assertEqual(LOADED_IMAGES, [str(frame)])
+        self.assertIsNotNone(hal.disp.last)
+        self.assertEqual(DRAW_CALLS[0]["args"][1], 10)  # 标题在顶部信息条
+        self.assertEqual(DRAW_CALLS[1]["args"][1], 64)  # 结论与标题分开，不重叠
+        self.assertIn("白色充电线", [c["args"][2] for c in DRAW_CALLS])
+        self.assertIn((0, 0, 640, 104), [c["args"] for c in RECT_CALLS])
+        box_call = next(c for c in RECT_CALLS if c["args"] == (209, 328, 352, 151))
+        self.assertEqual(box_call["kwargs"]["color"], (255, 32, 32))
+        self.assertEqual(box_call["kwargs"]["thickness"], 5)
+
+    def test_norm_bbox_accepts_1000_scale_and_xyxy(self):
+        box = MaixHAL._norm_bbox([327, 684, 877, 998])
+        for got, want in zip(box, (0.327, 0.684, 0.55, 0.314)):
+            self.assertAlmostEqual(got, want, places=4)
+        xyxy = MaixHAL._norm_bbox([0.3, 0.4, 0.8, 0.9])
+        for got, want in zip(xyxy, (0.3, 0.4, 0.5, 0.5)):
+            self.assertAlmostEqual(got, want, places=4)
+        self.assertIsNone(MaixHAL._norm_bbox([0.1, 0.2]))
+
+    def test_screen_show_missing_image_falls_back_to_text_card(self):
+        hal = self.make_hal()
+        result = hal.screen_show("小满", "body", [],
+                                 image=str(self.tmp / "missing.jpg"),
+                                 bbox=[0.1, 0.1, 0.2, 0.2], label="目标")
+        self.assertTrue(result["rendered"])
+        self.assertFalse(result["image"])
+        self.assertEqual(DRAW_CALLS[0]["args"][1], 20)
+        self.assertEqual(RECT_CALLS, [])
 
     def test_servo_starts_at_home_center_duty(self):
         self.make_hal()
