@@ -28,6 +28,14 @@ class LLMConfig:
     timeout: float = 60.0
     max_retries: int = 2
     temperature: float = 0.0
+    # MAP 设备绑定目录（含 binding.json 与 device_p256.pem）；非空时用设备 key 做 P-256 请求签名，忽略 api_key
+    map_state_dir: str = ""
+
+    def map_state_path(self) -> Optional[Path]:
+        if not self.map_state_dir:
+            return None
+        p = Path(self.map_state_dir).expanduser()
+        return p if p.is_absolute() else ROOT / p
 
 
 @dataclass
@@ -126,6 +134,7 @@ class Config:
             "XIAOMAN_LLM_MODEL": "model",
             "XIAOMAN_VISION_MODEL": "vision_model",
             "XIAOMAN_OCR_MODEL": "ocr_model",
+            "XIAOMAN_MAP_STATE_DIR": "map_state_dir",
         }
         for key, attr in llm_map.items():
             if env.get(key):
@@ -157,6 +166,24 @@ class Config:
                 problems.append("llm.backend=openai_compat 但未设置 llm.base_url（或 XIAOMAN_LLM_BASE_URL）")
             if not self.llm.model:
                 problems.append("llm.backend=openai_compat 但未设置 llm.model（或 XIAOMAN_LLM_MODEL）")
+            if self.llm.map_state_dir:
+                state_dir = self.llm.map_state_path()
+                binding_path = state_dir / "binding.json"
+                key_path = state_dir / "device_p256.pem"
+                if not binding_path.is_file():
+                    problems.append("llm.map_state_dir 下缺少 binding.json：%s" % state_dir)
+                else:
+                    try:
+                        raw = json.loads(binding_path.read_text(encoding="utf-8"))
+                        b = raw.get("binding") if isinstance(raw.get("binding"), dict) else raw
+                        if not isinstance(b, dict) or b.get("state") != "bound":
+                            problems.append("设备绑定尚未完成（%s）" % binding_path)
+                        elif not b.get("api_key"):
+                            problems.append("binding.json 缺少 api_key：%s" % binding_path)
+                    except (OSError, ValueError):
+                        problems.append("binding.json 无法解析：%s" % binding_path)
+                if not key_path.is_file():
+                    problems.append("llm.map_state_dir 下缺少 device_p256.pem：%s" % state_dir)
         elif self.llm.backend != "scripted":
             problems.append("llm.backend 只支持 scripted | openai_compat，收到 %r" % self.llm.backend)
         if self.device.backend == "device" and not self.device.endpoint:

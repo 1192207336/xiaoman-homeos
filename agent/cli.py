@@ -74,6 +74,8 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     print("数据目录    : %s" % cfg.data_dir)
     print("大脑后端    : %s (model=%s vision=%s)" % (cfg.llm.backend, cfg.llm.model or "-",
                                                  cfg.llm.vision_model or "-"))
+    if cfg.llm.map_state_dir:
+        print("请求签名    : MAP 设备 P-256 (%s)" % cfg.llm.map_state_path())
     print("身体后端    : %s (endpoint=%s)" % (cfg.device.backend, cfg.device.endpoint or "-"))
     problems = cfg.validate()
     print("配置问题    : %s" % ("无" if not problems else "；".join(problems)))

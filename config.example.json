@@ -1,14 +1,15 @@
 {
   "llm": {
     "backend": "openai_compat",
-    "base_url": "https://api.example.com/v1",
+    "base_url": "https://api.modelbest.cn/v1",
     "api_key": "",
-    "model": "MiniCPM5-15B",
-    "vision_model": "MiniCPM-V-4.7",
-    "ocr_model": "MiniCPM-OCR",
+    "model": "MiniCPM5-15B-A2.5B",
+    "vision_model": "MiniCPM-V-4.7-1B",
+    "ocr_model": "MiniCPM-OCR-1.0",
     "timeout": 60.0,
     "max_retries": 2,
-    "temperature": 0.0
+    "temperature": 0.0,
+    "map_state_dir": ""
   },
   "device": {
     "backend": "sim",

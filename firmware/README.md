@@ -51,7 +51,7 @@ python -m unittest discover -s tests -p "test_device_contract.py" -v
 
 按顺序做，每步失败就停在前一步：
 
-1. **系统与网络**：✅ 已核对：主名 `maixcam2-943c`、Ubuntu 22.04 LTS (aarch64)、Python 3.13.2、MaixPy **4.12.6**。通过 USB 网卡（PC 侧 `10.102.168.100/24`）SSH 到 `10.102.168.1`，`base_url` 已填 `http://10.102.168.1:8080`。**外网**：✅ 已通过 PC 移动热点连上外网（`wlan0` 经 `192.168.137.1` 出网）；官方模型 API 与 TTS/ASR 还需 MAP 账号绑定/取 key。
+1. **系统与网络**：✅ 已核对：主名 `maixcam2-943c`、Ubuntu 22.04 LTS (aarch64)、Python 3.13.2、MaixPy **4.12.6**。通过 USB 网卡（PC 侧 `10.102.168.100/24`）SSH 到 `10.102.168.1`，`base_url` 已填 `http://10.102.168.1:8080`。**外网**：✅ 已通过 PC 移动热点连上外网（`wlan0` 经 `192.168.137.1` 出网）；**MAP 设备绑定已完成**（2026-12-21，绑定文件在 `/root/.config/modelbest/`），Agent 侧已接设备 P-256 请求签名并实测对话/视觉/OCR；板端 TTS/ASR 仍需把签名或可用 key 接到 `tts_url` / `asr_url`。
 2. **摄像头与屏幕**：摄像头能出 640×480 RGB888 帧（`capture_size` 匹配）。**注意**：拿到板子先取下镜头保护膜——未取下时自动增益/曝光打满（`luma≈6`），画面只有彩色噪声。屏幕 `display.Display()` 在系统 `launcher.service` 运行时抛 `VO init failed`；跑我们程序前先 `systemctl stop launcher`（拍完/跑完用 `systemctl start launcher` 恢复桌面）。中文思源黑体加载与渲染已核对。
 3. **舵机**：官方 MaixCAM2 的 `face_tracking` 示例用 **B2→PWM4**（水平）与 **B3→PWM5**（俯仰）；`config.json` 已改成这两个通道，`MaixHAL` 上电停在 home 中位 1500µs（7.5%）。通道在板上启动正常；**实际舵机方向与是否装云台需现场确认**（yaw 正向为右转、pitch 正向为抬头），限位按实际机械行程再改 `ptz.py` 的 `YAW_LIMIT` / `PITCH_LIMIT` 与 `presets`。
 4. **限位与堵转**：把云台手动转到两端，记录实际角度，改 `config.json` 的 `presets` 与 `ptz.py` 限位，确认单次转动 1.5s 内到位。
@@ -64,7 +64,7 @@ python -m unittest discover -s tests -p "test_device_contract.py" -v
 
 ## 已知未验证项
 
-- 实板已验证：`camera.Camera`（640×480 RGB888）、`image.resize`+`format()`+`to_format`、`image.load_font` 中文、`image.Color.from_rgb`、`draw_string`、`display.Display`（停 launcher 后）、`pwm.PWM`+`pinmap.set_pin_function`（B2/PWM4、B3/PWM5）、`audio.Recorder`（非阻塞 PCM + 路径写 WAV）、`audio.Player(path=wav).play()`、`ext_dev.imu.IMU('default')`（LSM6DSOW）、`nn.YOLO11` / `nn.YOLOv5`、`harness_server --with-gate`。`tests/test_maix_hal.py` 20 项假 maix 接线测试 + 全套 114 项单测通过。
+- 实板已验证：`camera.Camera`（640×480 RGB888）、`image.resize`+`format()`+`to_format`、`image.load_font` 中文、`image.Color.from_rgb`、`draw_string`、`display.Display`（停 launcher 后）、`pwm.PWM`+`pinmap.set_pin_function`（B2/PWM4、B3/PWM5）、`audio.Recorder`（非阻塞 PCM + 路径写 WAV）、`audio.Player(path=wav).play()`、`ext_dev.imu.IMU('default')`（LSM6DSOW）、`nn.YOLO11` / `nn.YOLOv5`、`harness_server --with-gate`。`tests/test_maix_hal.py` 20 项假 maix 接线测试 + 全套 134 项单测通过。
 - 仍待现场确认：镜头保护膜是否已取下、舵机实际方向/行程/限位（B2、B3 对应的机械轴）、触摸按下事件、扬声器实际音量（代码路径已通，是否出声要现场听）、PMOD 丝印与 `gpio_pins` 映射、官方 TTS/ASR 实际路径与模型名（绑定设备后实测）、灯光网关、门控阈值在真实场景下的取值。
 - `--with-gate` 单进程模式与 RLock 串行化在实板上已启动并正常响应工具调用；「云台转动时门控不抢帧」还要在镜头正常后重点观察。
 - 端侧事件包写 `spool/events.jsonl`，配了 `upload_url` 会 POST 给 Agent 的接收端（PC 上 `python -m agent.cli ingest --port 8090`）；接收端已实现并有端侧→Agent 的 HTTP 回路测试，板上只需把 `upload_url` 与 token 填对（板子到 PC 的 USB 网关是 `10.102.168.100`）。

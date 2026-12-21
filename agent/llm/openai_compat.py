@@ -11,6 +11,7 @@ import urllib.request
 from typing import Any, Dict, List, Optional
 
 from .base import ChatResult, LLMError, LLMUnavailable, ToolCall
+from .map_sign import SignatureError
 
 _RETRYABLE_STATUS = {408, 409, 425, 429, 500, 502, 503, 504}
 
@@ -19,7 +20,8 @@ class OpenAICompatClient:
     offline = False
 
     def __init__(self, base_url: str, api_key: str = "", timeout: float = 60.0,
-                 max_retries: int = 2, temperature: float = 0.0, model: str = ""):
+                 max_retries: int = 2, temperature: float = 0.0, model: str = "",
+                 signer: Any = None):
         if not base_url:
             raise LLMUnavailable("未配置 base_url")
         self.base_url = base_url.rstrip("/")
@@ -28,6 +30,7 @@ class OpenAICompatClient:
         self.max_retries = max_retries
         self.temperature = temperature
         self.model = model
+        self.signer = signer
 
     # ---- 公共入口 ----
     def chat(self, messages: List[Dict[str, Any]], tools: Optional[List[Dict[str, Any]]] = None,
@@ -58,13 +61,22 @@ class OpenAICompatClient:
     # ---- 内部 ----
     def _post(self, path: str, body: Dict[str, Any]) -> Dict[str, Any]:
         url = self.base_url + path
-        payload = json.dumps(body, ensure_ascii=False).encode("utf-8")
-        headers = {"Content-Type": "application/json", "Accept": "application/json"}
-        if self.api_key:
-            headers["Authorization"] = "Bearer " + self.api_key
-
+        plain_payload = json.dumps(body, ensure_ascii=False).encode("utf-8")
         last_err: Optional[Exception] = None
         for attempt in range(self.max_retries + 1):
+            if self.signer is not None:
+                try:
+                    signed = self.signer.post(url, payload=body)
+                except SignatureError as e:
+                    raise LLMUnavailable("请求签名失败: %s" % e) from e
+                payload = signed.body or b""
+                headers = dict(signed.headers)
+                headers.setdefault("Accept", "application/json")
+            else:
+                payload = plain_payload
+                headers = {"Content-Type": "application/json", "Accept": "application/json"}
+                if self.api_key:
+                    headers["Authorization"] = "Bearer " + self.api_key
             req = urllib.request.Request(url, data=payload, headers=headers, method="POST")
             try:
                 with urllib.request.urlopen(req, timeout=self.timeout) as resp:

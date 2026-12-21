@@ -49,6 +49,31 @@ def _extract_json(text: str) -> Dict[str, Any]:
         raise ToolError("模型返回的 JSON 不合法: %s" % e) from e
 
 
+def _parse_ocr_fields(text: str) -> Dict[str, str]:
+    try:
+        raw = _extract_json(text)
+    except ToolError as json_err:
+        parsed: Dict[str, str] = {}
+        for line in (text or "").splitlines():
+            line = line.strip().lstrip("-*• ").strip()
+            if not line:
+                continue
+            for sep in ("：", ":"):
+                if sep in line:
+                    key, _, value = line.partition(sep)
+                    key, value = key.strip(), value.strip()
+                    if key and value:
+                        parsed[key] = value
+                    break
+        if parsed:
+            return parsed
+        raise json_err
+    fields = raw.get("fields")
+    if isinstance(fields, dict):
+        return {str(k): str(v) for k, v in fields.items() if k}
+    return {}
+
+
 class LLMCloud(CloudBackend):
     def __init__(self, client: Any, vision_model: str = "", ocr_model: str = ""):
         self.client = client
@@ -101,8 +126,7 @@ class LLMCloud(CloudBackend):
             res = self.client.chat_vision(prompt, [url], model=self.ocr_model, system=_OCR_SYSTEM)
         except LLMError as e:
             raise ToolError("OCR 模型调用失败: %s" % e) from e
-        raw = _extract_json(res.content)
-        picked = {k: str(v) for k, v in (raw.get("fields") or {}).items() if k}
+        picked = _parse_ocr_fields(res.content)
         return {"fields": redact_fields(picked), "redacted": True,
-                "confidence": float(raw.get("confidence", 0.8) or 0.8),
+                "confidence": 0.8,
                 "frame_id": frame.get("id", ""), "backend": "llm"}

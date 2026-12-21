@@ -20,9 +20,9 @@
 | 板端工具服务与契约 | ✅ | `firmware/hal.py` `firmware/harness_server.py` `tests/test_device_contract.py`（含 `lamp/set` 路由） |
 | 联动灯光（第五场景） | 🟡 | `lamp.set` 工具 + 条件校验 + 模拟器回路已通；**真实灯控网关待接**（米家 / Home Assistant / 红外） |
 | 板端语音 / IMU / 预装检测 / GPIO 接线 | ✅ | `MaixHAL` 2026-12-21 实板核对：IMU（LSM6DSOW，m/s² 已归一到 g）、音频共用单 Recorder、YOLO11/YOLOv5 可加载、PWM B2/B3、中文字体、屏幕（需先停 `launcher`）；`tests/test_maix_hal.py` 20 项；TTS/ASR 端点与 `gpio_pins` 待填 |
-| 独立单测套件 | ✅ | `python -m unittest discover -s tests`（114 项） |
+| 独立单测套件 | ✅ | `python -m unittest discover -s tests`（134 项） |
 | 采集 800 张并定标注规范 | 🟡 | 采集与标注规范 v1 已定（`train/README.md`：800+300、7 类标签、脱敏与指标）；数据待采（加分项） |
-| 接官方模型 API（MAP 平台，绑定设备领取额度） | ⬜ | 接口已留：`config.json` 或 `XIAOMAN_LLM_*`；配额与限流待确认 |
+| 接官方模型 API（MAP 平台，绑定设备领取额度） | ✅ | 2026-12-21 设备绑定完成（`/root/.config/modelbest/`），凭据拷到本机 `.tmp/modelbest/`（不入库）；Agent 新增 `agent/llm/map_sign.py` 设备 P-256 签名并接入 `OpenAICompatClient`；实测 `/v1/models` 10 个模型、`MiniCPM5-15B-A2.5B` 对话与 `tool_calls`、`MiniCPM-V-4.7-1B` 视觉复核、`MiniCPM-OCR-1.0` OCR 脱敏；配额与限流待确认 |
 | 初审材料与投稿作战包 | ✅ | `docs/submission.md`（可粘贴文案、三条硬验收自检表、投稿前清单）+ `docs/video-script.md`（4 分钟分镜） |
 
 ## W2 · 12-19 ~ 12-25
@@ -49,6 +49,7 @@
 | 技能自演化闭环上板验证 | ⬜ | 模拟器里已验证（升版、回滚、连续失败转人工） |
 | 异常告警链路（门控→复核→分级推送→语音确认） | ⬜ | 接收端与模拟器已验证（含端侧→Agent 的 HTTP 回路测试），上板补实测延迟与语音确认 |
 | 场景 2 定时执行验证 | ⬜ | 模拟器已验证 cron 解析与次日复判 |
+| 板端 TTS/ASR 接官方 API | ⬜ | 模型列表已确认 `VoxCPM2` 等；`firmware/hal.py` 目前只带 plain Bearer，设备级 key 需补 P-256 签名（Agent 侧实现可参考 `agent/llm/map_sign.py`，板上可用官方 `map_demos`），若官方另发普通 audio key 则直接填 `tts_api_key`/`asr_api_key` |
 
 ## W4 · 01-02 ~ 01-08
 
@@ -69,8 +70,9 @@
 
 1. `MaixHAL` 2026-12-21 首轮实板核对通过：摄像头、屏幕中文（需 `systemctl stop launcher`）、PWM B2/PWM4 与 B3/PWM5、触摸设备、IMU（LSM6DSOW，m/s²）、YOLO11/YOLOv5、音频录放、`harness_server --with-gate`；仍待现场确认：镜头保护膜、舵机方向/限位、触摸按下、扬声器出声、GPIO 丝印。已修三处上板坑：中文字体、`to_format` 已是灰度就跳过、定时/门控与工具服务单进程共享 HAL；12-21 又修：屏幕懒打开（launcher 占用时报可操作错误）、IMU 按 9.80665 归一、音频共用单 Recorder + 手动写 WAV、舵机上电停中位、默认引脚改为 B2/B3。
 2. 端侧事件包上传失败时只留在 `spool/events.jsonl`，没有补传/重试（下次触发只带新包）；板到后如网络不稳要补。
-3. 板端语音/ASR 依赖 `tts_url` / `asr_url` 的 OpenAI 兼容端点，官方端点的实际路径与模型名绑定设备后核对；触摸屏确认按钮、板测阈值（门控/声音/IMU）都还没实测。
+3. 板端语音/ASR 依赖 `tts_url` / `asr_url` 的 OpenAI 兼容端点，官方模型列表已确认；板上 `firmware/hal.py` 目前是 plain Bearer，用设备绑定 key 需补 P-256 请求签名（Agent 侧 `agent/llm/map_sign.py` 已验证可用）；触摸屏确认按钮、板测阈值（门控/声音/IMU）都还没实测。
 4. 真实模型的证据区域不做像素校验（`verified: None`），只有模拟器的替身会逐帧比对；上板后如需强校验要另做。
 5. 记忆检索用本地字符 n-gram 嵌入，够排先后但不是语义模型；换 bge-small 只需实现 `Embedder`。
 6. 采集规范已定（`train/README.md`），脱敏/标注/训练/评测脚本还没写；官方 API 免部署后这些是加分项。
 7. `lamp.set` 的板端实现依赖灯光网关选型，通道未定前只能在模拟器与假设备上验证。
+8. Agent 设备签名依赖本机 `openssl` 命令行与准确的系统时间（签名 60s 有效、允许 10s 未来偏差）；`MiniCPM-OCR-1.0` 实测返回纯文本而非 JSON，`agent/cloud.py` 已加键值行兜底；`MiniCPM-OCR-Jev` 对合成测试卡返回 400 content_policy_violation，换用前需复核。

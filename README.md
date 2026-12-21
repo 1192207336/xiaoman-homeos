@@ -2,7 +2,7 @@
 
 OpenBMB「MiniCPM 火种计划 S2」智能硬件赛道参赛项目（[赛道规则](https://openbmb.cn/docs/community/minicpm-spark-program-hardware) · [松果 CAM 产品说明](https://openbmb.cn/docs/hardware/pineacam/introduction)）。把一块松果 CAM 和一个百元二自由度云台，变成能教、能记、能自己动手的家庭具身智能体：**端侧先看，云端再想，技能越用越熟。**
 
-**当前状态（2026-12-21）**：开发板 **2026-12-21 已到货**（签收次日起 14 个自然日，借用期至 2027-01-04；通过初审即可免费留板），已完成第一轮上板自检（清单与实测记录见 [firmware/README.md](firmware/README.md)）：USB 网口 SSH 可连，`harness_server --with-gate` 在板上跑通，摄像头/屏幕中文/PWM 通道/触摸设备/IMU/预装 YOLO/音频通路已实测；镜头保护膜、舵机方向与限位待现场确认，板子已通过 PC 热点连上外网（`/boot/wifi.*` 持久化）。不依赖开发板、不依赖 API key 就能跑通五个演示场景（验收 33/33）和 114 项单测。官方模型 API、语音端点与灯光网关还没填。投稿要交什么见 [docs/submission.md](docs/submission.md)，进度见 [docs/tasks.md](docs/tasks.md)。
+**当前状态（2026-12-21）**：开发板 **2026-12-21 已到货**（签收次日起 14 个自然日，借用期至 2027-01-04；通过初审即可免费留板），已完成第一轮上板自检（清单与实测记录见 [firmware/README.md](firmware/README.md)）：USB 网口 SSH 可连，`harness_server --with-gate` 在板上跑通，摄像头/屏幕中文/PWM 通道/触摸设备/IMU/预装 YOLO/音频通路已实测；镜头保护膜、舵机方向与限位待现场确认，板子已通过 PC 热点连上外网（`/boot/wifi.*` 持久化）。**MAP 设备绑定已完成**，Agent 侧已接设备级 P-256 请求签名并实测官方模型列表、对话、工具调用、视觉复核与 OCR 脱敏（`MiniCPM5-15B-A2.5B` / `MiniCPM-V-4.7-1B` / `MiniCPM-OCR-1.0`）；板端语音端点与灯光网关还没填。不依赖开发板、不依赖 API key 就能跑通五个演示场景（验收 33/33）和 134 项单测。投稿要交什么见 [docs/submission.md](docs/submission.md)，进度见 [docs/tasks.md](docs/tasks.md)。
 
 ## 快速开始
 
@@ -12,7 +12,7 @@ OpenBMB「MiniCPM 火种计划 S2」智能硬件赛道参赛项目（[赛道规�
 pip install -r requirements.txt
 python -m agent.cli doctor              # 环境与配置自检
 python -m sim.run_scenarios             # 五个场景端到端，验收 33 / 33
-python -m unittest discover -s tests    # 114 项单测
+python -m unittest discover -s tests    # 134 项单测
 ```
 
 `sim.run_scenarios` 会重置 `data/` 与 `demo/frames/`，并写出 `demo/report-<时间戳>.md`。
@@ -77,18 +77,32 @@ demo/       演示报告与关键帧
 
 ## 接真实模型
 
-复制 `config.example.json` 为 `config.json`（含 API key，不入库），或用环境变量：
+两条路，任选其一。
+
+**官方 MAP（设备绑定 key，推荐）**：板端绑定成功后，把板上的 `/root/.config/modelbest/binding.json` 与 `device_p256.pem` 拷到本机私有目录（例如 `.tmp/modelbest/`；`.tmp/` 与 `config.json` 都在 `.gitignore`，**不要入库**）。复制 `config.example.json` 为 `config.json`，把 `llm.map_state_dir` 指向该目录：
+
+```json
+"llm": {
+  "backend": "openai_compat",
+  "base_url": "https://api.modelbest.cn/v1",
+  "model": "MiniCPM5-15B-A2.5B",
+  "vision_model": "MiniCPM-V-4.7-1B",
+  "ocr_model": "MiniCPM-OCR-1.0",
+  "map_state_dir": ".tmp/modelbest"
+}
+```
+
+等价环境变量：`XIAOMAN_LLM_BACKEND=openai_compat`、`XIAOMAN_LLM_BASE_URL=https://api.modelbest.cn/v1`、`XIAOMAN_LLM_MODEL=MiniCPM5-15B-A2.5B`、`XIAOMAN_VISION_MODEL=MiniCPM-V-4.7-1B`、`XIAOMAN_OCR_MODEL=MiniCPM-OCR-1.0`、`XIAOMAN_MAP_STATE_DIR=.tmp/modelbest`。
+
+设备级 key 的每个请求都要带 RFC 9421 的 P-256 签名头（`Signature-Input` / `Signature`）；适配在 `agent/llm/map_sign.py`，已接进 `OpenAICompatClient`，每次 POST（含重试）现签 nonce 与时间戳。需要本机 `openssl` 命令行（可用 `XIAOMAN_OPENSSL` 指定路径）和准确的系统时间。
+
+**普通 OpenAI 兼容端点**（本地 vLLM / 账号 key）：不设 `map_state_dir`，填 `base_url`、`api_key` 与模型名，沿用 `Authorization: Bearer`。
 
 ```bash
-export XIAOMAN_LLM_BACKEND=openai_compat
-export XIAOMAN_LLM_BASE_URL=http://127.0.0.1:8000/v1
-export XIAOMAN_LLM_MODEL=MiniCPM5-15B
-export XIAOMAN_VISION_MODEL=MiniCPM-V-4.7
-export XIAOMAN_OCR_MODEL=MiniCPM-OCR
 python -m agent.cli doctor
 ```
 
-模型必须按 JSON 契约返回（`docs/model-card.md`）；解析失败会抛错并走重试与降级，不会静默编造。
+模型必须按 JSON 契约返回（`docs/model-card.md`）；解析失败会抛错并走重试与降级，不会静默编造。`MiniCPM-OCR-1.0` 实测返回纯文本键值行而不是 JSON，`agent/cloud.py` 在 JSON 解析失败时按 `字段：值` 行兜底并按字段脱敏。
 
 ## 文档
 
