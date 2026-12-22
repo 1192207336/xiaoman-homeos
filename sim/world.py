@@ -58,6 +58,9 @@ class World:
         self.gpio: Dict[int, int] = {}
         self.lamps: Dict[str, str] = {}
         self.lamp_log: List[Dict[str, Any]] = []
+        self.robot: Dict[str, float] = {"x": 0.0, "y": 0.0, "heading": 0.0}
+        self.obstacles: List[Dict[str, Any]] = []
+        self.chassis_log: List[Dict[str, Any]] = []
 
     # ---- 场景搭建 ----
     def reset(self) -> None:
@@ -71,6 +74,9 @@ class World:
         self.gpio = {}
         self.lamps = {lid: "off" for lid in LAMP_IDS}
         self.lamp_log = []
+        self.robot = {"x": 0.0, "y": 0.0, "heading": 0.0}
+        self.obstacles = []
+        self.chassis_log = []
 
     def set_lamp(self, lamp: str, state: str) -> List[str]:
         """返回实际被改动的灯位；all 展开成全部。"""
@@ -122,6 +128,11 @@ class World:
     def add(self, obj: SimObject) -> SimObject:
         self.objects.append(obj)
         return obj
+
+    def add_obstacle(self, x: float, y: float, label: str = "障碍物") -> Dict[str, Any]:
+        obstacle = {"x": float(x), "y": float(y), "label": label}
+        self.obstacles.append(obstacle)
+        return obstacle
 
     def remove_kind(self, kind: str) -> None:
         self.objects = [o for o in self.objects if o.kind != kind]

@@ -347,6 +347,15 @@ class MaixHALTest(unittest.TestCase):
         cfg.update(extra)
         return MaixHAL(cfg)
 
+    @staticmethod
+    def chassis_cfg(**overrides):
+        cfg = {"ain1": "CH1", "ain2": "CH2", "bin1": "CH3", "bin2": "CH4",
+               "stby": "CH5", "pwma_pin": "PWMA", "pwma_pwm": 6,
+               "pwmb_pin": "PWMB", "pwmb_pwm": 7,
+               "ir_left": "IR_L", "ir_right": "IR_R"}
+        cfg.update(overrides)
+        return cfg
+
     # ---- 语音 ----
     def test_speaker_tts_posts_and_plays_wav(self):
         server = FakeServer()
@@ -590,6 +599,75 @@ class MaixHALTest(unittest.TestCase):
         with self.assertRaises(HALNotReady) as ctx:
             hal.lamp_set("ceiling", "on")
         self.assertIn("lamp_gateway", str(ctx.exception))
+
+    # ---- 底盘：TB6612 + 红外避障 ----
+    def test_chassis_move_wires_tb6612_and_ir(self):
+        hal = self.make_hal(chassis=self.chassis_cfg())
+        result = hal.chassis_move("forward", speed=0.5, duration=0.1)
+
+        self.assertTrue(result["moved"])
+        self.assertFalse(result["blocked"])
+        self.assertTrue(result["stopped"])
+        self.assertEqual(FakeGPIO.instances["CH5"].level, 1)  # STBY 使能
+        self.assertEqual(FakeGPIO.instances["CH1"].values, [0, 1, 0])  # AIN1 起转→停
+        self.assertEqual(FakeGPIO.instances["CH2"].values, [0, 0, 0])  # AIN2 保持低
+        self.assertEqual(FakeGPIO.instances["CH3"].values, [0, 1, 0])
+        self.assertEqual(FakeGPIO.instances["IR_L"].mode, 1)  # IN
+        self.assertEqual(FakeGPIO.instances["CH1"].mode, 2)   # OUT
+        pwm_a = next(p for p in FakePWM.instances if p.id == 6)
+        self.assertEqual(pwm_a.history, [50.0, 0.0])
+
+    def test_chassis_obstacle_blocks_before_driving(self):
+        hal = self.make_hal(chassis=self.chassis_cfg())
+        hal._chassis_driver()
+        FakeGPIO.instances["IR_L"].level = 0  # 默认低电平触发
+        result = hal.chassis_move("forward", speed=0.5, duration=0.2)
+
+        self.assertFalse(result["moved"])
+        self.assertTrue(result["blocked"])
+        self.assertEqual(result["blocked_by"], ["left"])
+        self.assertNotIn(1, FakeGPIO.instances["CH1"].values)
+        self.assertNotIn(1, FakeGPIO.instances["CH3"].values)
+        for pwm_dev in FakePWM.instances:
+            self.assertTrue(all(d == 0 for d in pwm_dev.history))
+
+    def test_chassis_backward_ignores_front_ir(self):
+        hal = self.make_hal(chassis=self.chassis_cfg())
+        hal._chassis_driver()
+        FakeGPIO.instances["IR_R"].level = 0
+        result = hal.chassis_move("backward", speed=0.5, duration=0.1)
+        self.assertTrue(result["moved"])
+        self.assertFalse(result["blocked"])
+
+    def test_chassis_requires_ir_unless_explicitly_overridden(self):
+        hal = self.make_hal(chassis=self.chassis_cfg(ir_left="", ir_right=""))
+        with self.assertRaises(HALNotReady) as ctx:
+            hal.chassis_move("forward", speed=0.5, duration=0.1)
+        self.assertIn("红外", str(ctx.exception))
+        self.assertTrue(hal.chassis_move("stop")["stopped"])
+
+        hal2 = self.make_hal(chassis=self.chassis_cfg(
+            ir_left="", ir_right="", allow_no_obstacle_sensor=True))
+        self.assertTrue(hal2.chassis_move("forward", speed=0.5, duration=0.1)["moved"])
+
+    def test_chassis_without_config_raises_not_ready(self):
+        hal = self.make_hal()
+        with self.assertRaises(HALNotReady) as ctx:
+            hal.chassis_move("stop")
+        self.assertIn("chassis", str(ctx.exception))
+
+    def test_chassis_incomplete_config_lists_missing_fields(self):
+        hal = self.make_hal(chassis={"ain1": "CH1"})
+        with self.assertRaises(HALNotReady) as ctx:
+            hal.chassis_move("stop")
+        self.assertIn("chassis", str(ctx.exception))
+        self.assertIn("pwma_pin", str(ctx.exception))
+
+    def test_chassis_pwm_cannot_reuse_servo_channel(self):
+        hal = self.make_hal(chassis=self.chassis_cfg(pwma_pwm=4))
+        with self.assertRaises(ValueError) as ctx:
+            hal.chassis_move("stop")
+        self.assertIn("云台舵机", str(ctx.exception))
 
 
 if __name__ == "__main__":

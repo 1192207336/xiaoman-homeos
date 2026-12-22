@@ -430,7 +430,7 @@ def _notifications(ctx: Ctx) -> List[Dict[str, Any]]:
 
 
 def scenario_lamp(ctx: Ctx) -> Dict[str, Any]:
-    """灯是唯一能改变环境的动作：只允许挂在「刚看到异常」这个条件上。"""
+    """灯是点亮/闪烁必须挂在「刚看到异常」条件上的动作。"""
     now = datetime(2026, 12, 15, 8, 0)
     ctx.world.default_home()
     skill = propose_skill(LAMP_TEXT, ctx.registry, ctx.store, now=now)
@@ -500,6 +500,93 @@ def scenario_lamp(ctx: Ctx) -> Dict[str, Any]:
         "无条件开灯": bare_problems,
     }
     ctx.section("场景 5 · 联动灯光", body)
+    return body
+
+
+# ---------------- 场景 7：底盘小步移动 + 避障急停 ----------------
+def scenario_chassis(ctx: Ctx) -> Dict[str, Any]:
+    """配件到货前先在模拟器里验证底盘工具：小步移动、红外急停、倒车限时、故障可见。"""
+    from agent.tools.registry import ToolContext, ToolError, ToolValidationError
+
+    now = datetime(2026, 12, 13, 10, 0)
+    ctx.world.default_home()
+    ctx.world.robot = {"x": 0.0, "y": 0.0, "heading": 0.0}
+    ctx.world.obstacles = []
+    ctx.world.chassis_log = []
+
+    move_script = [
+        {"name": "chassis.move", "arguments": {"direction": "forward", "speed": 0.5,
+                                               "duration": 0.5}},
+        {"name": "chassis.move", "arguments": {"direction": "left", "speed": 0.5,
+                                               "duration": 0.5}},
+        {"name": "chassis.move", "arguments": {"direction": "stop"}},
+    ]
+    record = ctx.planner(move_script, now).run("小步前进、原地左转，然后停车")
+    forward_obs = (record.steps[0].observation or {}) if len(record.steps) > 0 else {}
+    turn_obs = (record.steps[1].observation or {}) if len(record.steps) > 1 else {}
+    stop_obs = (record.steps[2].observation or {}) if len(record.steps) > 2 else {}
+
+    ctx.world.robot = {"x": 0.0, "y": 0.0, "heading": 0.0}
+    ctx.world.obstacles = []
+    ctx.world.add_obstacle(0.0, 0.55, "纸箱")
+    ctx.world.chassis_log = []
+    blocked_record = ctx.planner([
+        {"name": "chassis.move", "arguments": {"direction": "forward", "speed": 0.5,
+                                               "duration": 1.0}},
+    ], now).run("前方放着纸箱，向前试探一步，遇障应自动停")
+    blocked_obs = blocked_record.observation("chassis.move") or {}
+    stopped_y = ctx.world.robot["y"]
+
+    tctx = ToolContext(backend=ctx.backend, cloud=ctx.cloud, config=ctx.config, now=lambda: now)
+    try:
+        ctx.registry.call("chassis.move",
+                          {"direction": "backward", "speed": 0.5, "duration": 1.5}, tctx)
+        back_rejected, back_detail = False, "竟然通过了"
+    except ToolValidationError as e:
+        back_rejected, back_detail = True, str(e)[:100]
+
+    ctx.world.fault("chassis_stuck")
+    try:
+        ctx.registry.call("chassis.move",
+                          {"direction": "forward", "speed": 0.5, "duration": 0.2}, tctx)
+        stuck_ok, stuck_detail = False, "竟然调用成功了"
+    except ToolError as e:
+        stuck_ok, stuck_detail = True, str(e)[:80]
+    stop_while_stuck = ctx.registry.call("chassis.move", {"direction": "stop"}, tctx)
+    ctx.world.clear_fault("chassis_stuck")
+
+    ctx.check("前进与原地左转改变位姿",
+              forward_obs.get("moved") and (forward_obs.get("pose") or {}).get("y", 0) > 0.1
+              and turn_obs.get("moved") and abs(turn_obs.get("turn_deg", 0) - 22.5) < 0.2
+              and (turn_obs.get("pose") or {}).get("heading", 0) < 0,
+              "前进后 y=%.3f，左转 %.1f° 后 heading=%.1f°" % (
+                  (forward_obs.get("pose") or {}).get("y", 0.0),
+                  turn_obs.get("turn_deg", 0.0),
+                  (turn_obs.get("pose") or {}).get("heading", 0.0)))
+    ctx.check("stop 命令立即停车", stop_obs.get("stopped") and not stop_obs.get("moved"),
+              json.dumps(stop_obs, ensure_ascii=False)[:120])
+    ctx.check("前方障碍触发红外急停，不撞上去",
+              blocked_obs.get("blocked") and blocked_obs.get("moved")
+              and blocked_obs.get("blocked_by") == ["left", "right"]
+              and blocked_obs.get("elapsed_s", 1.0) < 1.0 and 0.2 <= stopped_y <= 0.25,
+              "elapsed=%.2fs y=%.3f blocked_by=%s" % (
+                  blocked_obs.get("elapsed_s", 0.0), stopped_y,
+                  blocked_obs.get("blocked_by")))
+    ctx.check("倒车超过 1 秒被工具层拦下", back_rejected, back_detail)
+    ctx.check("底盘故障可见，急停命令仍可用",
+              stuck_ok and stop_while_stuck.get("stopped"), stuck_detail)
+
+    body = {
+        "输入": "「小步前进、原地左转、停车」；前方 0.55m 放纸箱再向前试探 1 秒",
+        "前进": forward_obs,
+        "左转": turn_obs,
+        "停车": stop_obs,
+        "避障急停": blocked_obs,
+        "倒车限时": back_detail,
+        "电机故障": {"动作": stuck_detail, "停车": stop_while_stuck},
+        "底盘动作日志": list(ctx.world.chassis_log),
+    }
+    ctx.section("场景 7 · 底盘小步移动 + 避障急停", body)
     return body
 
 
@@ -639,6 +726,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     scenario_recall(ctx)
     scenario_correct_replay(ctx)
     scenario_lamp(ctx)
+    scenario_chassis(ctx)
     scenario_guardrails(ctx)
     elapsed = time.perf_counter() - t0
 

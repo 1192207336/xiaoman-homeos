@@ -2,7 +2,7 @@
 
 OpenBMB「MiniCPM 火种计划 S2」智能硬件赛道参赛项目（[赛道规则](https://openbmb.cn/docs/community/minicpm-spark-program-hardware) · [松果 CAM 产品说明](https://openbmb.cn/docs/hardware/pineacam/introduction)）。把一块松果 CAM（三脚架固定机位，云台 PWM 接口已预留）变成能教、能记、能自己动手的家庭具身智能体：**端侧先看，云端再想，技能越用越熟。**
 
-**当前状态（2026-12-22）**：开发板 **2026-12-21 已到货**（签收次日起 14 个自然日，借用期至 2027-01-04；通过初审即可免费留板），已完成第一轮上板自检（清单与实测记录见 [firmware/README.md](firmware/README.md)）：USB 网口 SSH 可连，`harness_server --with-gate` 在板上跑通，摄像头/屏幕中文/PWM 通道/触摸设备/IMU/预装 YOLO/音频通路已实测；镜头保护膜已取下、摄像头画面正常，现场确认无云台舵机，场景 1–4 改固定机位演示；板子已通过 PC 热点连上外网（`/boot/wifi.*` 持久化）。**MAP 设备绑定已完成**，Agent 侧已接设备级 P-256 请求签名并实测官方模型列表、对话、工具调用、视觉复核与 OCR 脱敏（`MiniCPM5-15B-A2.5B` / `MiniCPM-V-4.7-1B` / `MiniCPM-OCR-1.0`）；板端语音端点与灯光网关还没填。不依赖开发板、不依赖 API key 就能跑通六个演示场景（验收 41/41）和 162 项单测；新增**纠错即学习**（一句纠正同步改写事件记忆、升版关联技能并留来源）和**空间记忆回放**（回放旧帧与红框、标出位置变化与过期提醒）。投稿要交什么见 [docs/submission.md](docs/submission.md)，进度见 [docs/tasks.md](docs/tasks.md)。
+**当前状态（2026-12-22）**：开发板 **2026-12-21 已到货**（签收次日起 14 个自然日，借用期至 2027-01-04；通过初审即可免费留板），已完成第一轮上板自检（清单与实测记录见 [firmware/README.md](firmware/README.md)）：USB 网口 SSH 可连，`harness_server --with-gate` 在板上跑通，摄像头/屏幕中文/PWM 通道/触摸设备/IMU/预装 YOLO/音频通路已实测；镜头保护膜已取下、摄像头画面正常，现场确认无云台舵机，场景 1–4 改固定机位演示；板子已通过 PC 热点连上外网（`/boot/wifi.*` 持久化）。**MAP 设备绑定已完成**，Agent 侧已接设备级 P-256 请求签名并实测官方模型列表、对话、工具调用、视觉复核与 OCR 脱敏（`MiniCPM5-15B-A2.5B` / `MiniCPM-V-4.7-1B` / `MiniCPM-OCR-1.0`）；板端语音端点与灯光网关还没填。不依赖开发板、不依赖 API key 就能跑通七个演示场景（验收 46/46）和 187 项单测；新增**底盘小步移动与红外避障急停**（`chassis.move`，TB6612 + 双侧红外驱动已实现并有单测，配件在途，到货后装板实测）、**纠错即学习**（一句纠正同步改写事件记忆、升版关联技能并留来源）和**空间记忆回放**（回放旧帧与红框、标出位置变化与过期提醒）。投稿要交什么见 [docs/submission.md](docs/submission.md)，进度见 [docs/tasks.md](docs/tasks.md)。
 
 ## 快速开始
 
@@ -11,8 +11,8 @@ OpenBMB「MiniCPM 火种计划 S2」智能硬件赛道参赛项目（[赛道规�
 ```bash
 pip install -r requirements.txt
 python -m agent.cli doctor              # 环境与配置自检
-python -m sim.run_scenarios             # 六个场景端到端，验收 41 / 41
-python -m unittest discover -s tests    # 162 项单测
+python -m sim.run_scenarios             # 七个场景端到端，验收 46 / 46
+python -m unittest discover -s tests    # 187 项单测
 ```
 
 `sim.run_scenarios` 会重置 `data/` 与 `demo/frames/`，并写出 `demo/report-<时间戳>.md`。
@@ -36,7 +36,7 @@ python -m agent.cli rollback night_check 1
 python -m agent.cli export night_check .tmp/cli/night_check.json
 ```
 
-不加 `--confirm` 时 `teach` 只复述技能、不入库；`run` 之后会自动自评，需要时升版并保留旧版。灯是唯一能改变环境的动作，`lamp.set` 除关灯外必须挂 `when` 条件，静态校验会拦下无条件开灯的技能。
+不加 `--confirm` 时 `teach` 只复述技能、不入库；`run` 之后会自动自评，需要时升版并保留旧版。灯和底盘是仅有的会改变物理环境的动作：`lamp.set` 除关灯外必须挂 `when` 条件，静态校验会拦下无条件开灯的技能；`chassis.move` 限速 0.6、单次最多 2 秒、倒车最多 1 秒，前进/转向必须双侧红外模块在位，遇障或命令结束立即断电停车。
 
 纠错即学习与空间记忆回放（先有一条识别记录，例如上面的 `manual_charger` 执行日志）：
 
@@ -61,7 +61,7 @@ python -m agent.cli ingest --port 8090               # 端侧事件包接收端�
 
 设备后端下云端理解为空（除非配了真实模型端点），`vision.judge` 会失败并按降级处理——这是有意的，不拿假结果冒充。事件接收端也一样：取不到帧或云端不可用时不给结论，直接推人工确认。
 
-## 六个场景
+## 七个场景
 
 | 场景 | 输入 | 系统行为 | 可查证据 |
 | --- | --- | --- | --- |
@@ -71,6 +71,7 @@ python -m agent.cli ingest --port 8090               # 端侧事件包接收端�
 | 语音回溯 | 「我护照放哪了」 | 实体命中最后一次检出 → 附证据卡回答 → 固定机位抓拍确认 | 回答含时间、房间、置信度 |
 | 联动灯光 | 「每天早上 8 点检查厨房燃气，有异常就闪吸顶灯」 | 闪灯固化成带 `when` 的条件动作 → 正常不动灯 → 异常闪灯并推送 → 网关离线降级为人工确认 | 技能步骤与 `when`、灯动作记录、通知级别 |
 | 纠错即学习 + 空间记忆回放 | 「不是手表充电器，是剃须刀，在茶几上」 | 一句纠错改写事件与来源记录 → 关联技能按新标签/机位升版 → 回放旧帧红框并标出位置变化 | 事件前后值、`corrections` 来源、技能 diff 与回滚、旧帧/bbox、过期提醒 |
+| 底盘小步移动 + 避障急停 | `chassis.move`（前进/转向/停车/后退） | 小步移动并更新位姿 → 前方有障碍时红外触发急停不撞上 → 倒车超 1 秒被工具层拦下 → 电机故障可见但停车仍可用 | 位姿与移动日志、`blocked_by`、`elapsed_s`、越界与限时拒绝、故障注入结果 |
 
 逐项验收标准见 [docs/scenarios.md](docs/scenarios.md)。
 
@@ -78,8 +79,8 @@ python -m agent.cli ingest --port 8090               # 端侧事件包接收端�
 
 ```
 agent/      大脑：规划闭环、工具白名单、技能库、事件记忆、自评、问答、事件接收端、CLI
-sim/        模拟器：合成帧 + 带像素校验的云端替身 + 六个场景
-firmware/   端侧：门控、云台、硬件抽象层、工具服务、主循环（见 firmware/README.md）
+sim/        模拟器：合成帧 + 带像素校验的云端替身 + 七个场景
+firmware/   端侧：门控、云台、底盘、硬件抽象层、工具服务、主循环（见 firmware/README.md）
 skills/     技能模板（YAML）
 memory/     事件记忆库说明（实现在 agent/memory.py，数据在 data/）
 train/      采集与标注规范（见 README）、微调 / 量化 / 评测（加分项，待采数据）
@@ -126,7 +127,7 @@ python -m agent.cli doctor
 | [docs/plan.md](docs/plan.md) | 参赛计划书（范围、里程碑、风险、表单草稿） |
 | [docs/apply-form.md](docs/apply-form.md) | 松果 CAM 申请表的可粘贴文案与备答 |
 | [docs/architecture.md](docs/architecture.md) | 分层、工具契约、规划闭环、技能自演化、记忆检索、端侧门控与事件接收 |
-| [docs/scenarios.md](docs/scenarios.md) | 六个场景与 41 项验收、独立单测 |
+| [docs/scenarios.md](docs/scenarios.md) | 七个场景与 46 项验收、独立单测 |
 | [docs/tasks.md](docs/tasks.md) | W1–W5 进度与已知工程债 |
 | [docs/open-questions.md](docs/open-questions.md) | 待确认事项（比赛规则、板端 SDK、许可边界） |
 | [docs/data-card.md](docs/data-card.md) | 采集什么、不采集什么、脱敏与删除 |

@@ -17,7 +17,7 @@ from .registry import ToolError
 
 
 class BodyBackend:
-    """身体：看、转、说、显示、听、IO。"""
+    """身体：看、转、走、说、显示、听、IO。"""
 
     def check_precondition(self, name: str) -> bool:
         """技能前置检查，如 cloud_online / ptz_ready。默认恒为真。"""
@@ -27,6 +27,10 @@ class BodyBackend:
         raise NotImplementedError
 
     def ptz_move(self, yaw: float, pitch: float, speed: float = 1.0) -> Dict[str, Any]:
+        raise NotImplementedError
+
+    def chassis_move(self, direction: str, speed: float = 0.5,
+                     duration: float = 0.5) -> Dict[str, Any]:
         raise NotImplementedError
 
     def camera_capture(self, preset: Optional[str], burst: int = 1) -> Dict[str, Any]:
@@ -73,6 +77,7 @@ class DeviceBackend(BodyBackend):
         "mic_listen": "mic/listen",
         "gpio_write": "gpio/write",
         "lamp_set": "lamp/set",
+        "chassis_move": "chassis/move",
     }
 
     def __init__(self, endpoint: str, token: str = "", timeout: float = 10.0,
@@ -155,6 +160,11 @@ class DeviceBackend(BodyBackend):
 
     def ptz_move(self, yaw: float, pitch: float, speed: float = 1.0) -> Dict[str, Any]:
         return self._call(self._ROUTES["ptz_move"], {"yaw": yaw, "pitch": pitch, "speed": speed})
+
+    def chassis_move(self, direction: str, speed: float = 0.5,
+                     duration: float = 0.5) -> Dict[str, Any]:
+        return self._call(self._ROUTES["chassis_move"],
+                          {"direction": direction, "speed": speed, "duration": duration})
 
     def camera_capture(self, preset: Optional[str], burst: int = 1) -> Dict[str, Any]:
         result = self._call(self._ROUTES["camera_capture"], {"preset": preset, "burst": burst})

@@ -35,6 +35,25 @@
     "pitch_pin": "B3",
     "pitch_pwm": 5
   },
+  "chassis": {
+    "ain1": "",
+    "ain2": "",
+    "bin1": "",
+    "bin2": "",
+    "stby": "",
+    "pwma_pin": "",
+    "pwma_pwm": null,
+    "pwmb_pin": "",
+    "pwmb_pwm": null,
+    "pwm_freq": 1000,
+    "ir_left": "",
+    "ir_right": "",
+    "ir_active_low": true,
+    "allow_no_obstacle_sensor": false,
+    "max_speed": 0.6,
+    "max_duration_s": 2.0,
+    "max_backward_s": 1.0
+  },
   "presets": {
     "home": [
       0.0,

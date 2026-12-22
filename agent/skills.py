@@ -207,7 +207,7 @@ def validate_skill(skill: Skill, registry: ToolRegistry, max_steps: int = 8,
                 problems.append("steps[%d] when 需要 from 与 field" % i)
             elif "equals" not in when and "not_equals" not in when:
                 problems.append("steps[%d] when 需要 equals 或 not_equals" % i)
-        # 灯是唯一能改变环境的动作：只允许对刚看到的结果作反应，关灯除外
+        # 灯是会改变物理环境的动作，只允许对刚看到的结果作反应，关灯除外（底盘移动另有自身限幅与避障急停）
         if tool == "lamp.set" and args.get("state") != "off" and not when:
             problems.append("steps[%d] lamp.set %s 必须带 when 条件（灯只对刚看到的画面作反应，"
                             "不接受无条件开灯或闪灯）" % (i, args.get("state", "")))

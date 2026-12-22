@@ -232,7 +232,7 @@ class PrivacyTest(unittest.TestCase):
 
 
 class LampTest(unittest.TestCase):
-    """灯是唯一允许改变环境的动作：参数收死，且必须挂在条件上。"""
+    """灯的开关/闪烁会改变物理环境：参数收死，且开灯/闪灯必须挂在条件上。"""
 
     def setUp(self):
         self.reg = build_registry()

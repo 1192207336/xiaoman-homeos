@@ -6,12 +6,15 @@ SimCloud 不是「把答案写死」：它只读世界状态生成结论，并�
 from __future__ import annotations
 
 from datetime import datetime
+import math
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from agent.privacy import redact_fields
 from agent.tools.backends import BodyBackend, CloudBackend
 from agent.tools.registry import ToolError, ToolValidationError
+from firmware.chassis import (DEFAULT_MAX_BACKWARD_S, DEFAULT_MAX_DURATION_S,
+                              DEFAULT_MAX_SPEED, DIRECTIONS)
 from firmware.ptz import PTZ
 
 from . import camera
@@ -41,6 +44,13 @@ def _targets_for(question: str) -> Dict[str, Any]:
                 best = {"kinds": kinds, "absent": absent, "keyword": k}
                 best_len = len(k)
     return best or {"kinds": [], "absent": "未发现需要处理的异常", "keyword": ""}
+
+
+# 模拟底盘几何：机身速度 0.5 m/s、原地转向 90°/s、前向红外 0.32m
+SIM_SPEED_MPS = 0.5
+SIM_TURN_DPS = 90.0
+SIM_SENSOR_RANGE_M = 0.32
+SIM_STEP_S = 0.05
 
 
 class SimBackend(BodyBackend):
@@ -81,6 +91,97 @@ class SimBackend(BodyBackend):
         self.ptz.commit(plan)
         return {"yaw": plan["to"]["yaw"], "pitch": plan["to"]["pitch"],
                 "elapsed_s": plan["elapsed_s"]}
+
+    def _chassis_sensors(self) -> Dict[str, bool]:
+        """前向双红外锥形探测：-60°~+8° 触发左路，-8°~+60° 触发右路，正前方两路都触发。"""
+        robot = self.world.robot
+        heading = robot["heading"]
+        left = right = False
+        for obstacle in self.world.obstacles:
+            dx = obstacle["x"] - robot["x"]
+            dy = obstacle["y"] - robot["y"]
+            dist = math.hypot(dx, dy)
+            if dist == 0 or dist > SIM_SENSOR_RANGE_M:
+                continue
+            rel = (math.degrees(math.atan2(dx, dy)) - heading + 180.0) % 360.0 - 180.0
+            if -60.0 <= rel <= 8.0:
+                left = True
+            if -8.0 <= rel <= 60.0:
+                right = True
+        return {"left": left, "right": right}
+
+    def chassis_move(self, direction: str, speed: float = 0.5,
+                     duration: float = 0.5) -> Dict[str, Any]:
+        if direction not in DIRECTIONS:
+            raise ToolValidationError("未知底盘方向 %r" % direction)
+        if direction == "stop":
+            return {"direction": "stop", "speed": 0.0, "duration": 0.0, "elapsed_s": 0.0,
+                    "moved": False, "blocked": False, "blocked_by": [],
+                    "obstacles": self._chassis_sensors(),
+                    "pose": dict(self.world.robot), "distance_m": 0.0, "turn_deg": 0.0,
+                    "stopped": True}
+        if self.world.has_fault("chassis_stuck"):
+            raise ToolError("底盘电机无响应")
+        speed = float(speed)
+        duration = float(duration)
+        if speed <= 0 or duration <= 0:
+            raise ToolValidationError("speed 与 duration 必须大于 0")
+        if duration > DEFAULT_MAX_DURATION_S:
+            raise ToolValidationError("单次运动最多 %.2f 秒" % DEFAULT_MAX_DURATION_S)
+        if direction == "backward" and duration > DEFAULT_MAX_BACKWARD_S:
+            raise ToolValidationError("倒车没有后向传感器，单次最多 %.2f 秒"
+                                      % DEFAULT_MAX_BACKWARD_S)
+        effective = min(speed, DEFAULT_MAX_SPEED)
+        guards_front = direction != "backward"
+        sensors = self._chassis_sensors() if guards_front else {"left": False, "right": False}
+        blocked_by = [side for side in ("left", "right") if sensors.get(side)] if guards_front else []
+        if blocked_by:
+            entry = {"direction": direction, "speed": effective, "duration": duration,
+                     "elapsed_s": 0.0, "moved": False, "blocked": True,
+                     "blocked_by": blocked_by, "obstacles": dict(sensors),
+                     "pose": dict(self.world.robot), "distance_m": 0.0, "turn_deg": 0.0,
+                     "stopped": True}
+            self.world.chassis_log.append(entry)
+            return entry
+
+        steps = max(1, int(round(duration / SIM_STEP_S)))
+        moved_s = 0.0
+        distance = 0.0
+        turn = 0.0
+        blocked_by = []
+        for _ in range(steps):
+            if guards_front:
+                sensors = self._chassis_sensors()
+                blocked_by = [side for side in ("left", "right") if sensors.get(side)]
+                if blocked_by:
+                    break
+            dt = min(SIM_STEP_S, duration - moved_s)
+            robot = self.world.robot
+            if direction in ("forward", "backward"):
+                sign = 1.0 if direction == "forward" else -1.0
+                step_d = effective * SIM_SPEED_MPS * dt
+                heading = math.radians(robot["heading"])
+                robot["x"] = round(robot["x"] + sign * math.sin(heading) * step_d, 4)
+                robot["y"] = round(robot["y"] + sign * math.cos(heading) * step_d, 4)
+                distance += step_d
+            else:
+                sign = -1.0 if direction == "left" else 1.0
+                step_deg = effective * SIM_TURN_DPS * dt
+                robot["heading"] = round(
+                    ((robot["heading"] + sign * step_deg + 180.0) % 360.0) - 180.0, 2)
+                turn += step_deg
+            moved_s += dt
+        if guards_front:
+            sensors = self._chassis_sensors()
+        blocked = bool(blocked_by)
+        entry = {"direction": direction, "speed": effective, "duration": duration,
+                 "elapsed_s": round(moved_s, 3), "moved": moved_s > 0,
+                 "blocked": blocked, "blocked_by": blocked_by if blocked else [],
+                 "obstacles": dict(sensors), "pose": dict(self.world.robot),
+                 "distance_m": round(distance, 4), "turn_deg": round(turn, 2),
+                 "stopped": True}
+        self.world.chassis_log.append(entry)
+        return entry
 
     def camera_capture(self, preset: Optional[str], burst: int = 1) -> Dict[str, Any]:
         if self.world.has_fault("camera_off"):

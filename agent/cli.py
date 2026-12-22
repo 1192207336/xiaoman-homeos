@@ -5,6 +5,7 @@
     python -m agent.cli teach "以后每晚 10 点检查门窗和燃气" --confirm
     python -m agent.cli run night_check
     python -m agent.cli ask "我护照放哪了"
+    python -m agent.cli move forward --speed 0.4 --duration 0.4
     python -m agent.cli ingest --port 8090
 """
 from __future__ import annotations
@@ -243,6 +244,32 @@ def cmd_replay(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_move(args: argparse.Namespace) -> int:
+    cfg = Config.load(Path(args.config) if args.config else None)
+    rt = Runtime(cfg)
+    ctx = ToolContext(backend=rt.backend, cloud=rt.cloud, config=cfg, memory=rt.memory,
+                      now=lambda: rt.now)
+    payload: Dict[str, Any] = {"direction": args.direction,
+                               "speed": args.speed, "duration": args.duration}
+    try:
+        res = rt.registry.call("chassis.move", payload, ctx)
+    except Exception as e:
+        print("底盘动作失败：%s" % e)
+        rt.close()
+        return 1
+    blocked = ""
+    if res.get("blocked"):
+        blocked = " 遇障急停(%s)" % "/".join(res.get("blocked_by") or [])
+    print("%s｜speed=%.2f｜duration=%.2fs｜已动 %.2fs%s" % (
+        res["label"], res["speed"], res["duration"], res["elapsed_s"], blocked))
+    if res.get("pose"):
+        pose = res["pose"]
+        print("  位姿：x=%.2f y=%.2f heading=%.1f°" % (
+            pose.get("x", 0.0), pose.get("y", 0.0), pose.get("heading", 0.0)))
+    rt.close()
+    return 0
+
+
 def cmd_skills(args: argparse.Namespace) -> int:
     cfg = Config.load(Path(args.config) if args.config else None)
     store = SkillStore(cfg.skills_dir)
@@ -321,7 +348,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub = p.add_subparsers(dest="command", required=True)
 
     sub.add_parser("doctor", help="环境与配置自检").set_defaults(func=cmd_doctor)
-    sub.add_parser("demo", help="跑四个演示场景并生成报告").set_defaults(func=cmd_demo)
+    sub.add_parser("demo", help="跑七个演示场景并生成报告").set_defaults(func=cmd_demo)
 
     t = sub.add_parser("teach", help="把一句话教成技能")
     t.add_argument("text")
@@ -351,6 +378,12 @@ def build_parser() -> argparse.ArgumentParser:
     rp.add_argument("--event", type=int)
     rp.add_argument("--no-show", action="store_true", help="不调用屏幕，只返回回放信息")
     rp.set_defaults(func=cmd_replay)
+
+    mv = sub.add_parser("move", help="底盘小步移动（带红外避障急停）")
+    mv.add_argument("direction", choices=["forward", "backward", "left", "right", "stop"])
+    mv.add_argument("--speed", type=float, default=0.5, help="0.1–0.6，默认 0.5")
+    mv.add_argument("--duration", type=float, default=0.5, help="秒；倒车最多 1.0")
+    mv.set_defaults(func=cmd_move)
 
     sub.add_parser("skills", help="列出技能与版本").set_defaults(func=cmd_skills)
     sub.add_parser("runs", help="汇总执行日志").set_defaults(func=cmd_runs)

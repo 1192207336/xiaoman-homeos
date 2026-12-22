@@ -7,7 +7,7 @@
  摄像头 → 门控(gating.py)            Planner(plan→act→observe)          MiniCPM5-15B  规划/工具调用
    触发才取帧 → 事件包                ├─ 工具白名单 registry             MiniCPM-V     场景理解/复核
  云台(ptz.py) ← PWM                   ├─ 技能库 skills（版本化）          MiniCPM-OCR   票据字段
-        ├─ 技能库 skills（版本化）          MiniCPM-OCR   票据字段
+ 底盘(chassis.py) ← TB6612+PWM        ├─ 事件记忆库 memory（时间+向量+实体）
  harness_server.py ←── HTTP ─────────┤  事件记忆库 memory（时间+向量+实体）
    /tool/*  /frames/*                 ├─ 事件接收 ingest（POST /ingest）· 纠错 / 回放
  事件包 ──── POST /ingest ────────────┴─ 自评 review → 补丁 → 升版/回滚
@@ -17,11 +17,11 @@
 
 | 目录 | 职责 | 关键文件 |
 | --- | --- | --- |
-| `firmware/` | 端侧：门控、云台、硬件抽象、工具服务 | `gating.py` `ptz.py` `hal.py` `harness_server.py` `main.py` |
+| `firmware/` | 端侧：门控、云台、底盘、硬件抽象、工具服务 | `gating.py` `ptz.py` `chassis.py` `hal.py` `harness_server.py` `main.py` |
 | `agent/` | 大脑：规划、工具、技能、记忆、纠错、回放、自评、问答、事件接收 | `planner.py` `tools/` `skills.py` `memory.py` `corrections.py` `replay.py` `review.py` `qa.py` `teach.py` `ingest.py` `cli.py` |
-| `sim/` | 模拟器：合成帧 + 带像素校验的云端替身，六个场景端到端 | `world.py` `camera.py` `backends.py` `run_scenarios.py` |
+| `sim/` | 模拟器：合成帧 + 带像素校验的云端替身，七个场景端到端 | `world.py` `camera.py` `backends.py` `run_scenarios.py` |
 | `skills/` | 技能模板（YAML，运行时转 JSON 版本化存储） | `night_check.yaml` `find_charger.yaml` |
-| `tests/` | 单测 + 板端契约测试 + 事件接收 + 纠错回放测试 | `test_core.py` `test_agent_loop.py` `test_device_contract.py` `test_ingest.py` `test_corrections_replay.py` |
+| `tests/` | 单测 + 板端契约测试 + 事件接收 + 纠错回放 + 底盘测试 | `test_core.py` `test_agent_loop.py` `test_device_contract.py` `test_ingest.py` `test_corrections_replay.py` `test_chassis.py` `test_maix_hal.py` |
 
 ## 工具层：唯一的安全边界
 
@@ -29,7 +29,9 @@
 
 - 只有注册过的工具能被调用，模型编造的工具名直接记为失败步骤（`工具 'lock.open' 不在白名单内`）。
 - 参数按 JSON Schema 子集校验：类型、必填、枚举、范围、数组长度、`additionalProperties: false`。
-- 动作有五类：**看**（`camera.capture` / `vision.judge` / `ocr.extract`）、**转**（`ptz.goto` / `ptz.move`）、**说**（`speaker.speak` / `notify.push`）、**显示与听**（`screen.show` / `mic.listen` / `gpio.write`）、**灯**（`lamp.set`）。前四类只感知不改变环境；另有只读的 `memory.replay` 回放旧帧与红框，不写入新事件。
+- 动作有六类：**看**（`camera.capture` / `vision.judge` / `ocr.extract`）、**转**（`ptz.goto` / `ptz.move`）、**走**（`chassis.move`）、**说**（`speaker.speak` / `notify.push`）、**显示与听**（`screen.show` / `mic.listen` / `gpio.write`）、**灯**（`lamp.set`）；另有只读的 `memory.replay` 回放旧帧与红框，不写入新事件。看、转、说、显示与听只感知或表达；走和灯会改变物理环境，各有硬约束。
+
+底盘放行的安全锁（2026-12-22）：`chassis.move` 只接受 `forward/backward/left/right/stop`，速度上限 0.6、单次最多 2 秒、倒车最多 1 秒；前进与转向在动作开始前和每 0.05 秒轮询双侧红外，遇障立即断电停车且不重复触发；`finally` 保证任何异常下方向脚与 PWM 占空比归零；板端 `chassis` 或红外引脚没配时 `HALNotReady`（501），前进/转向默认拒绝执行，除非显式设 `allow_no_obstacle_sensor`。开锁、关阀这类动作根本不注册。
 
 灯光放行是 2026-12-14 的决定（官方创作方向①要求「联动灯、空调等已有设备」），但收了三道锁：参数只接受预设灯位与 `on/off/blink`（无亮度、无颜色，`additionalProperties: false`）；除关灯外必须挂 `when` 条件，`validate_skill` 拦下无条件开灯的技能；板端未配 `lamp_gateway` 时 `MaixHAL.lamp_set` 抛 `HALNotReady`，映射成 501，由 Agent 侧按失败降级处理。开锁、关阀这类动作根本不注册。
 
@@ -100,8 +102,9 @@
 
 - `firmware/gating.py`：帧差、端侧模型置信度、声音/IMU 三路投票，`min_votes=2` 或综合得分 ≥ 阈值才允许触发，还要连续命中 2 帧、避开冷却；连续误报自动上调阈值，复核确认后回落。文件刻意只用 MicroPython 兼容语法，板上与模拟器、测试共用同一份实现。
 - `firmware/ptz.py`：软限位、50Hz 脉宽（500–2500µs）、梯形速度规划；`apply()` 需要的 PWM 写入由 HAL 提供。
-- `firmware/hal.py`：硬件抽象层。`StubHAL` 用于 PC 联调；`MaixHAL` 按 MaixPy v4 文档写，**未在板上验证**。
-- `firmware/harness_server.py`：把 HAL 暴露成 `POST /tool/*` 与 `GET /frames/*`，与 `agent/tools/backends.py` 的 `DeviceBackend._ROUTES` 一一对应；Bearer token 鉴权；`HALNotReady` 映射为 501。
+- `firmware/chassis.py`：TB6612FNG 差速底盘驱动，方向/速度/时长硬限幅，红外避障轮询，任何退出路径都断电停车；`firmware/hal.py` 的 `MaixHAL._chassis_driver()` 负责按 `config.json` 的 `chassis` 段懒初始化 GPIO/PWM/红外，并在 PWM 通道与云台舵机冲突时报错。
+- `firmware/hal.py`：硬件抽象层。`StubHAL` 用于 PC 联调；`MaixHAL` 按 MaixPy v4 文档写，2026-12-21 首轮实板核对通过（摄像头、屏幕、PWM、音频通路、IMU、预装 YOLO），云台舵机与底盘电机尚未装板实测。
+- `firmware/harness_server.py`：把 HAL 暴露成 `POST /tool/*`（含 `/tool/chassis/move`）与 `GET /frames/*`，与 `agent/tools/backends.py` 的 `DeviceBackend._ROUTES` 一一对应；Bearer token 鉴权；`HALNotReady` 映射为 501。
 
 `DeviceBackend` 拿到帧 URL 后会下载到本地 `data/frames/`，视觉模型只认本地文件。
 

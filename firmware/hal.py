@@ -17,8 +17,10 @@ import threading
 import time
 
 try:
+    from . import chassis as chassis_mod
     from . import ptz as ptz_mod
 except ImportError:  # 板上把 firmware/ 里的文件平铺上传时没有包结构
+    import chassis as chassis_mod
     import ptz as ptz_mod
 
 DEFAULT_PRESETS = {
@@ -80,6 +82,9 @@ class StubHAL:
         self.gray = bytes([100] * (32 * 24))  # 门控输入，测试里可改
         self.sound = False
         self.imu = False
+        self.robot = {"x": 0.0, "y": 0.0, "heading": 0.0}
+        self.chassis_sensors = {"left": False, "right": False}
+        self.chassis_log = []
         os.makedirs(self.frames_dir, exist_ok=True)
 
     # ---- 前置检查 ----
@@ -165,6 +170,39 @@ class StubHAL:
         self.lamp_log.append({"lamp": lamp, "state": state, "targets": targets})
         return {"applied": True, "targets": targets}
 
+    def chassis_move(self, direction, speed=0.5, duration=0.5):
+        if direction not in chassis_mod.DIRECTIONS:
+            raise ValueError("未知底盘方向 %r" % direction)
+        if direction == "stop":
+            return {"direction": "stop", "speed": 0.0, "duration": 0.0, "elapsed_s": 0.0,
+                    "moved": False, "blocked": False, "blocked_by": [],
+                    "obstacles": dict(self.chassis_sensors), "stopped": True}
+        if "chassis_stuck" in self.faults:
+            raise RuntimeError("底盘电机无响应")
+        speed = float(speed)
+        duration = float(duration)
+        if speed <= 0 or duration <= 0:
+            raise ValueError("speed 与 duration 必须大于 0")
+        if duration > chassis_mod.DEFAULT_MAX_DURATION_S:
+            raise ValueError("单次运动最多 %.2f 秒" % chassis_mod.DEFAULT_MAX_DURATION_S)
+        if direction == "backward" and duration > chassis_mod.DEFAULT_MAX_BACKWARD_S:
+            raise ValueError("倒车单次最多 %.2f 秒" % chassis_mod.DEFAULT_MAX_BACKWARD_S)
+        effective = min(speed, chassis_mod.DEFAULT_MAX_SPEED)
+        guards_front = direction != "backward"
+        sensors = dict(self.chassis_sensors) if guards_front else {"left": False, "right": False}
+        blocked_by = [side for side in ("left", "right") if sensors.get(side)] if guards_front else []
+        if blocked_by:
+            return {"direction": direction, "speed": effective, "duration": duration,
+                    "elapsed_s": 0.0, "moved": False, "blocked": True,
+                    "blocked_by": blocked_by, "obstacles": sensors, "stopped": True}
+        elapsed = duration
+        self.chassis_log.append({"direction": direction, "speed": effective,
+                                 "duration": duration, "elapsed_s": elapsed,
+                                 "blocked": False, "pose": dict(self.robot)})
+        return {"direction": direction, "speed": effective, "duration": duration,
+                "elapsed_s": elapsed, "moved": True, "blocked": False, "blocked_by": [],
+                "obstacles": sensors, "stopped": True}
+
     # ---- 端侧门控输入 ----
     def small_gray(self, w=32, h=24):
         return self.gray, None
@@ -220,16 +258,21 @@ class MaixHAL:
         self._font_path = (cfg.get("screen_font")
                            or "/maixapp/share/font/SourceHanSansCN-Regular.otf")
         self._font_size = int(cfg.get("screen_font_size", 24))
+        self._chassis = None
+        self._chassis_inputs = {}
+        self._chassis_pwm = {}
         # 门控线程与 HTTP 工具服务共用同一个 MaixHAL，摄像头/云台/音频/屏幕都要串行访问
         self._lock = threading.RLock()
 
         servo = cfg.get("servo") or {}
         self._pwm = {}
+        self._servo_pwm_ids = set()
         defaults = {"yaw": ("B2", 4, ptz_mod.YAW_LIMIT, self.ptz.yaw),
                     "pitch": ("B3", 5, ptz_mod.PITCH_LIMIT, self.ptz.pitch)}
         for axis, (pin_default, pwm_default, limit, angle) in defaults.items():
             pin = servo.get("%s_pin" % axis, pin_default)
             pwm_id = int(servo.get("%s_pwm" % axis, pwm_default))
+            self._servo_pwm_ids.add(pwm_id)
             err.check_raise(pinmap.set_pin_function(pin, "PWM%d" % pwm_id),
                             "set pinmap failed: %s" % pin)
             # 上电先停在当前角度（home=中位 1500µs），别直接打到 500µs 限位
@@ -565,20 +608,105 @@ class MaixHAL:
             raise RuntimeError("语音识别返回的不是 JSON")
         return (data.get("text") or "").strip()
 
-    def gpio_write(self, pin, value):
-        """PMOD IO 输出：pin 是工具层编号，板上丝印引脚在 config.json 的 gpio_pins 里映射。"""
-        mapping = self.cfg.get("gpio_pins") or {}
-        name = mapping.get(str(pin)) or mapping.get(pin)
-        if not name:
-            raise HALNotReady("PMOD IO 引脚未配置（config.json 的 gpio_pins 缺 %s）" % pin)
+    def _gpio_output(self, name):
         if name not in self._gpios:
             from maix import gpio, pinmap
 
             self._err.check_raise(pinmap.set_pin_function(name, "GPIO" + name),
                                   "set pinmap failed: %s" % name)
             self._gpios[name] = gpio.GPIO(name, gpio.Mode.OUT)
-        self._gpios[name].value(1 if int(value) else 0)
+        return self._gpios[name]
+
+    def gpio_write(self, pin, value):
+        """PMOD IO 输出：pin 是工具层编号，板上丝印引脚在 config.json 的 gpio_pins 里映射。"""
+        mapping = self.cfg.get("gpio_pins") or {}
+        name = mapping.get(str(pin)) or mapping.get(pin)
+        if not name:
+            raise HALNotReady("PMOD IO 引脚未配置（config.json 的 gpio_pins 缺 %s）" % pin)
+        self._gpio_output(name).value(1 if int(value) else 0)
         return {"ok": True, "pin": name, "value": int(value)}
+
+    def _chassis_driver(self):
+        with self._lock:
+            if self._chassis is not None:
+                return self._chassis
+            cfg = self.cfg.get("chassis") or {}
+            if not cfg:
+                raise HALNotReady("底盘未接入（config.json 缺 chassis）")
+            required = ("ain1", "ain2", "bin1", "bin2",
+                        "pwma_pin", "pwma_pwm", "pwmb_pin", "pwmb_pwm")
+            missing = [k for k in required if cfg.get(k) in (None, "")]
+            if missing:
+                raise HALNotReady("底盘配置不完整（config.json 的 chassis 缺 %s）"
+                                  % ", ".join(missing))
+            from maix import gpio, pinmap, pwm
+
+            pins = {k: cfg[k] for k in ("ain1", "ain2", "bin1", "bin2")}
+            for name in pins.values():
+                self._gpio_output(name).value(0)
+            if cfg.get("stby"):
+                self._gpio_output(cfg["stby"]).value(1)
+            freq = int(cfg.get("pwm_freq", 1000))
+            for axis, pin_key, id_key in (("a", "pwma_pin", "pwma_pwm"),
+                                          ("b", "pwmb_pin", "pwmb_pwm")):
+                pwm_id = int(cfg[id_key])
+                if pwm_id in self._servo_pwm_ids:
+                    raise ValueError("chassis PWM%d 已被云台舵机占用" % pwm_id)
+                pin = cfg[pin_key]
+                self._err.check_raise(pinmap.set_pin_function(pin, "PWM%d" % pwm_id),
+                                      "set pinmap failed: %s" % pin)
+                self._chassis_pwm[axis] = pwm.PWM(pwm_id, freq=freq, duty=0, enable=True)
+            for key in ("ir_left", "ir_right"):
+                name = cfg.get(key)
+                if not name:
+                    continue
+                self._err.check_raise(pinmap.set_pin_function(name, "GPIO" + name),
+                                      "set pinmap failed: %s" % name)
+                self._chassis_inputs[name] = gpio.GPIO(name, gpio.Mode.IN)
+
+            active_low = bool(cfg.get("ir_active_low", True))
+
+            def write_pin(pin, value):
+                self._gpio_output(pin).value(int(value))
+
+            def write_duty(axis, duty):
+                self._chassis_pwm[axis].duty(max(0.0, min(100.0, float(duty))))
+
+            def read_obstacles():
+                out = {}
+                for side, key in (("left", "ir_left"), ("right", "ir_right")):
+                    name = cfg.get(key)
+                    if not name:
+                        out[side] = False
+                        continue
+                    raw = self._chassis_inputs[name].value()
+                    raw = 1 if raw is None else int(raw)
+                    out[side] = (raw == 0) if active_low else (raw != 0)
+                return out
+
+            self._chassis = chassis_mod.TB6612Chassis(
+                pins, write_pin, write_duty, read_obstacles, sleep_fn=self._sleep,
+                max_speed=float(cfg.get("max_speed", chassis_mod.DEFAULT_MAX_SPEED)),
+                max_duration_s=float(cfg.get("max_duration_s",
+                                             chassis_mod.DEFAULT_MAX_DURATION_S)),
+                max_backward_s=float(cfg.get("max_backward_s",
+                                             chassis_mod.DEFAULT_MAX_BACKWARD_S)))
+            return self._chassis
+
+    def chassis_move(self, direction, speed=0.5, duration=0.5):
+        """二轮底盘小步移动；急停/倒车限时/红外急停都写死在 TB6612Chassis 里。"""
+        if direction not in chassis_mod.DIRECTIONS:
+            raise ValueError("未知底盘方向 %r" % direction)
+        with self._lock:
+            cfg = self.cfg.get("chassis") or {}
+            if not cfg:
+                raise HALNotReady("底盘未接入（config.json 缺 chassis）")
+            if direction != "stop":
+                ir_ready = bool(cfg.get("ir_left")) and bool(cfg.get("ir_right"))
+                if not ir_ready and not cfg.get("allow_no_obstacle_sensor"):
+                    raise HALNotReady("底盘红外避障未接入（config.json 的 chassis 缺 "
+                                      "ir_left/ir_right）")
+            return self._chassis_driver().move(direction, speed, duration)
 
     def lamp_set(self, lamp, state):
         """灯不是板子自己点的，走局域网网关：米家 / Home Assistant / 红外桥。

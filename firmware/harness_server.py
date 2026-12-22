@@ -13,6 +13,7 @@
   POST /tool/mic/listen      {"seconds": 2}
   POST /tool/gpio/write      {"pin": 3, "value": 1}
   POST /tool/lamp/set        {"lamp": "ceiling", "state": "blink"}
+  POST /tool/chassis/move    {"direction": "forward", "speed": 0.5, "duration": 0.5}
 另有：
   GET  /frames/<文件名>      取关键帧（Agent 下载到本地再交给视觉模型）
   GET  /health               设备自检
@@ -97,6 +98,11 @@ def _lamp_set(hal, payload):
     return hal.lamp_set(payload["lamp"], payload["state"])
 
 
+def _chassis_move(hal, payload):
+    return hal.chassis_move(payload["direction"], float(payload.get("speed", 0.5)),
+                            float(payload.get("duration", 0.5)))
+
+
 ROUTES = {
     "ptz/goto": _ptz_goto,
     "ptz/move": _ptz_move,
@@ -106,6 +112,7 @@ ROUTES = {
     "mic/listen": _mic_listen,
     "gpio/write": _gpio_write,
     "lamp/set": _lamp_set,
+    "chassis/move": _chassis_move,
 }
 
 

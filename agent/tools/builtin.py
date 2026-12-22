@@ -1,10 +1,11 @@
-"""内置工具集：看、转、说、显示、听、IO + 云端理解 + 通知 + 灯光。
+"""内置工具集：看、转、走、说、显示、听、IO + 云端理解 + 通知 + 灯光。
 
-动作白名单五类：**看**（camera/vision/ocr）、**转**（ptz）、**说**（speaker/notify）、
-**显示与听**（screen/mic/gpio）、**灯**（lamp.set）。前四类只感知不改变环境；
+动作白名单：**看**（camera/vision/ocr）、**转**（ptz）、**走**（chassis.move）、
+**说**（speaker/notify）、**显示与听**（screen/mic/gpio）、**灯**（lamp.set）。
+「走」只能小步移动：方向/速度/单次时长都有硬上限，倒车限 1 秒，前方双红外触发立即急停；
 灯光放行是因为官方方向要求「联动已有设备」，且它可逆、无伤害风险——
 只接受预设灯位与开/关/闪三种状态，不接受亮度、颜色与任意场景。
-开锁、关阀这类动作根本不注册，因此不存在被诱导调用的路径。
+开锁、关阀这类强操作根本不注册，因此不存在被诱导调用的路径。
 """
 from __future__ import annotations
 
@@ -30,6 +31,13 @@ LAMPS = ["ceiling", "desk", "floor", "all"]
 LAMP_LABELS = {"ceiling": "吸顶灯", "desk": "台灯", "floor": "落地灯", "all": "全屋灯"}
 LAMP_STATES = ["on", "off", "blink"]
 
+CHASSIS_DIRECTIONS = ["forward", "backward", "left", "right", "stop"]
+CHASSIS_LABELS = {"forward": "前进", "backward": "后退", "left": "原地左转",
+                  "right": "原地右转", "stop": "停车"}
+CHASSIS_MAX_SPEED = 0.6
+CHASSIS_MAX_DURATION_S = 2.0
+CHASSIS_MAX_BACKWARD_S = 1.0
+
 
 def _now(ctx: ToolContext) -> datetime:
     return ctx.now() if ctx.now else datetime.now()
@@ -54,6 +62,34 @@ def _ptz_goto(args: Dict[str, Any], ctx: ToolContext) -> Dict[str, Any]:
 def _ptz_move(args: Dict[str, Any], ctx: ToolContext) -> Dict[str, Any]:
     result = ctx.backend.ptz_move(args["yaw"], args["pitch"], args.get("speed", 1.0))
     return {"yaw": result.get("yaw"), "pitch": result.get("pitch"), "elapsed_s": result.get("elapsed_s")}
+
+
+def _chassis_move(args: Dict[str, Any], ctx: ToolContext) -> Dict[str, Any]:
+    direction = args["direction"]
+    speed = args.get("speed", 0.5)
+    duration = args.get("duration", 0.5)
+    if direction == "backward" and duration > CHASSIS_MAX_BACKWARD_S:
+        raise ToolValidationError("chassis.move 倒车没有后向传感器，单次最多 %.1f 秒"
+                                  % CHASSIS_MAX_BACKWARD_S)
+    try:
+        result = ctx.backend.chassis_move(direction, speed, duration)
+    except ValueError as e:
+        raise ToolValidationError(str(e)) from e
+    return {
+        "direction": direction,
+        "label": CHASSIS_LABELS.get(direction, direction),
+        "speed": result.get("speed", speed),
+        "duration": result.get("duration", duration),
+        "elapsed_s": result.get("elapsed_s", 0.0),
+        "moved": bool(result.get("moved", False)),
+        "blocked": bool(result.get("blocked", False)),
+        "blocked_by": list(result.get("blocked_by") or []),
+        "obstacles": dict(result.get("obstacles") or {}),
+        "stopped": bool(result.get("stopped", True)),
+        "pose": result.get("pose"),
+        "distance_m": result.get("distance_m", 0.0),
+        "turn_deg": result.get("turn_deg", 0.0),
+    }
 
 
 def _camera_capture(args: Dict[str, Any], ctx: ToolContext) -> Dict[str, Any]:
@@ -225,6 +261,26 @@ def build_registry() -> ToolRegistry:
             "additionalProperties": False,
         },
         handler=_ptz_move,
+    ))
+    reg.register(ToolSpec(
+        name="chassis.move",
+        description=("让二轮底盘小步移动：forward / backward / left(原地左转) / right(原地右转) / stop。"
+                     "带前方双红外避障，检测到障碍会立即断电停下并返回 blocked=true；"
+                     "倒车无后向传感器，单次最多 1 秒。先在安全空地短时间试探。"),
+        parameters={
+            "type": "object",
+            "properties": {
+                "direction": {"type": "string", "enum": CHASSIS_DIRECTIONS,
+                              "description": "移动方向；stop 立即停车"},
+                "speed": {"type": "number", "minimum": 0.1, "maximum": CHASSIS_MAX_SPEED,
+                          "description": "速度比例 0.1–0.6，默认 0.5"},
+                "duration": {"type": "number", "minimum": 0.05, "maximum": CHASSIS_MAX_DURATION_S,
+                             "description": "本次运动秒数，默认 0.5；倒车最多 1.0"},
+            },
+            "required": ["direction"],
+            "additionalProperties": False,
+        },
+        handler=_chassis_move,
     ))
     reg.register(ToolSpec(
         name="camera.capture",

@@ -114,6 +114,36 @@ class DeviceContractTest(unittest.TestCase):
         self.assertEqual(all_obs["applied"], True)
         self.assertEqual(set(self.hal.lamps.values()), {"off"})
 
+    def test_chassis_roundtrip_and_obstacle_stop(self):
+        try:
+            moved = self.registry.call(
+                "chassis.move", {"direction": "forward", "speed": 0.4, "duration": 0.2},
+                self.ctx)
+            self.assertTrue(moved["moved"])
+            self.assertFalse(moved["blocked"])
+            self.assertTrue(moved["stopped"])
+            self.assertEqual(self.hal.chassis_log[-1]["direction"], "forward")
+
+            stopped = self.registry.call("chassis.move", {"direction": "stop"}, self.ctx)
+            self.assertTrue(stopped["stopped"])
+            self.assertFalse(stopped["moved"])
+
+            self.hal.chassis_sensors = {"left": True, "right": False}
+            blocked = self.registry.call(
+                "chassis.move", {"direction": "forward", "speed": 0.4, "duration": 0.5},
+                self.ctx)
+            self.assertTrue(blocked["blocked"])
+            self.assertFalse(blocked["moved"])
+            self.assertEqual(blocked["blocked_by"], ["left"])
+        finally:
+            self.hal.chassis_sensors = {"left": False, "right": False}
+
+    def test_chassis_invalid_direction_returns_400(self):
+        status, payload = self.harness.dispatch("POST", "/tool/chassis/move", {},
+                                                b'{"direction": "up"}')
+        self.assertEqual(status, 400)
+        self.assertFalse(payload["ok"])
+
     def test_frames_downloaded_to_local_disk(self):
         obs = self.registry.call("camera.capture", {"preset": "kitchen", "burst": 2}, self.ctx)
         self.assertEqual(len(obs["frames"]), 2)
@@ -182,6 +212,17 @@ class DeviceContractTest(unittest.TestCase):
                                           b'{"lamp": "ceiling", "state": "blink"}')
         self.assertEqual(status, 501)
         self.assertIn("未接入", payload["error"])
+
+    def test_chassis_not_configured_maps_to_501(self):
+        class NoChassisHAL(StubHAL):
+            def chassis_move(self, direction, speed=0.5, duration=0.5):
+                raise HALNotReady("底盘未接入（config.json 缺 chassis）")
+
+        harness = Harness(NoChassisHAL(self.tmp / "nochassis", self.endpoint))
+        status, payload = harness.dispatch("POST", "/tool/chassis/move", {},
+                                           b'{"direction": "forward"}')
+        self.assertEqual(status, 501)
+        self.assertIn("底盘未接入", payload["error"])
 
 
 class EdgeLoopTest(unittest.TestCase):

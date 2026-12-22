@@ -1,6 +1,6 @@
 # firmware/ · 端侧
 
-端侧只做三件事：**看**（取帧 + 门控）、**动**（云台）、**被调用**（把身体能力暴露成 HTTP 工具）。
+端侧只做三件事：**看**（取帧 + 门控）、**动**（云台 + 底盘）、**被调用**（把身体能力暴露成 HTTP 工具）。
 理解、规划、记忆都在 `agent/`。
 
 ## 板子的官方事实（2026-12-14 核对）
@@ -19,10 +19,11 @@
 | --- | --- | --- |
 | `gating.py` | 三路投票门控（帧差 / 端侧模型 / 声音+IMU），连续命中 + 冷却 + 误报自适应阈值 | PC 上有单测验证 |
 | `ptz.py` | 软限位、50Hz 脉宽换算、梯形速度规划 | PC 上有单测验证 |
-| `hal.py` | 硬件抽象层：`StubHAL`（假设备）/ `MaixHAL`（MaixPy v4：摄像头、PWM 云台、屏幕（板上思源黑体中文字体）、`maix.audio` 语音、IMU、`maix.nn` YOLO、GPIO、灯光网关；内部用 RLock 串行化硬件访问，供门控线程与 HTTP 服务共用） | StubHAL 已验证；MaixHAL **2026-12-21 在实板实测**：摄像头、屏幕中文、PWM 通道、音频通路、IMU、预装 YOLO 已通；物理舵机方向/限位与镜头画面待现场确认 |
-| `harness_server.py` | 板端工具服务（device harness）：把 HAL 暴露成 `/tool/*`（含 `lamp/set`、`speaker/speak`、`mic/listen`）与 `/frames/*`；`screen/show` 可带 `image`（帧 URL/文件名）与归一化 `bbox`，在真实帧上画红框；加 `--with-gate` 时同进程后台跑门控循环（推荐，一块板只起一个进程） | 协议已在 PC 与**实板**验证：`/health`、`/tool/screen/show`（文字卡 + 原图红框 `bbox_px`）、`/tool/ptz/goto`、`/tool/camera/capture` 返回 200，未配置的语音/灯/GPIO 回 501 |
+| `chassis.py` | TB6612FNG 差速底盘：方向脚电平表、PWM 限幅、双侧红外 0.05s 轮询、启动前/行进中遇障急停、`finally` 断电停车 | PC 上单测与模拟器验证；**实板底盘硬件未装**（配件在途），到货后按第 11 步核对 |
+| `hal.py` | 硬件抽象层：`StubHAL`（假设备）/ `MaixHAL`（MaixPy v4：摄像头、PWM 云台、屏幕（板上思源黑体中文字体）、`maix.audio` 语音、IMU、`maix.nn` YOLO、GPIO、灯光网关、TB6612/红外底盘；内部用 RLock 串行化硬件访问，供门控线程与 HTTP 服务共用） | StubHAL 已验证；MaixHAL **2026-12-21 在实板实测**：摄像头、屏幕中文、PWM 通道、音频通路、IMU、预装 YOLO 已通；物理舵机方向/限位待现场确认；底盘驱动仅假 maix 测试通过 |
+| `harness_server.py` | 板端工具服务（device harness）：把 HAL 暴露成 `/tool/*`（含 `/tool/chassis/move`、`lamp/set`、`speaker/speak`、`mic/listen`）与 `/frames/*`；`screen/show` 可带 `image`（帧 URL/文件名）与归一化 `bbox`，在真实帧上画红框；加 `--with-gate` 时同进程后台跑门控循环（推荐，一块板只起一个进程） | 协议已在 PC 与**实板**验证：`/health`、`/tool/screen/show`（文字卡 + 原图红框 `bbox_px`）、`/tool/ptz/goto`、`/tool/camera/capture` 返回 200；`/tool/chassis/move` 已在假设备契约测试验证，未配置的语音/灯/GPIO/底盘回 501 |
 | `main.py` | 端侧主循环（仅门控）：门控触发才取帧、写事件包、可选上传；板上要同时提供工具服务时用 `harness_server.py --with-gate`，**不要和 `main.py` 开两个进程** | 用 StubHAL 验证过；实板门控待镜头画面正常后实测 |
-| `config.json` | 板端配置（引脚、机位、门控阈值、帧目录、`upload_url`、灯光与语音端点、检测模型、GPIO 映射、屏幕字体） | 入 `.gitignore`（会填 API key）；模板见 `config.example.json`，已按实板填好 `base_url`（`http://10.102.168.1:8080`）、舵机 `B2/PWM4`、`B3/PWM5`、`detect_model=/root/models/yolo11n.mud`；上板 `cp config.example.json config.json` |
+| `config.json` | 板端配置（引脚、机位、门控阈值、帧目录、`upload_url`、灯光与语音端点、检测模型、GPIO 映射、屏幕字体、`chassis` 底盘与红外引脚/限幅） | 入 `.gitignore`（会填 API key）；模板见 `config.example.json`，已按实板填好 `base_url`（`http://10.102.168.1:8080`）、舵机 `B2/PWM4`、`B3/PWM5`、`detect_model=/root/models/yolo11n.mud`；`chassis` 段为空，等配件到货填丝印；上板 `cp config.example.json config.json` |
 
 `MaixHAL` 的外部依赖都靠 `config.json` 开关，没配时明确报错或关闭那一路投票，不假装成功：
 
@@ -30,6 +31,7 @@
 - **门控三路**：`detect_model` 填 MUD 模型路径（`detect_backend` 选 `yolov5` / `yolo11` / `yolov8`，板上预装模型路径按实测填）；`imu_acc_threshold` 是加速度模长偏离 1g 的阈值；`sound_peak_threshold` 是 16bit PCM 峰值阈值。模型或传感器读不到时该路恒为 False/0，主循环不受影响。
 - **灯光**：`lamp_gateway` 填局域网网关地址，`POST <gateway>/lamp/<lamp>/<state>`；未填抛 `HALNotReady`，Agent 侧降级。
 - **GPIO**：`gpio_pins` 把工具层 pin 编号映射到板上丝印引脚（如 `{"3": "A19"}`）；未映射抛 `HALNotReady`。
+- **底盘与避障急停**：`chassis` 段填 TB6612 的 `ain1/ain2/bin1/bin2`（GPIO 丝印名）、`pwma_pin/pwma_pwm`、`pwmb_pin/pwmb_pwm`（PWM 通道不能和云台 B2/PWM4、B3/PWM5 冲突，否则初始化直接报错）、可选 `stby`、红外 `ir_left/ir_right`（默认低电平触发，`ir_active_low: false` 可反转）、`pwm_freq`（默认 1000Hz）与 `max_speed/max_duration_s/max_backward_s`。只填电机不填红外时，前进/转向默认 `HALNotReady` 拒绝执行，除非显式 `allow_no_obstacle_sensor: true`；`stop` 在电机已配置时始终可用。初始化是懒加载，未填 `chassis` 不影响 `MaixHAL` 其他功能。
 - **屏幕中文**：`screen_font` 默认 `/maixapp/share/font/SourceHanSansCN-Regular.otf`（板上系统自带思源黑体），`screen_font_size` 默认 24；文件不存在或加载失败时退回默认英文字体，不阻断显示。
 
 ## PC 上能直接跑的
@@ -43,6 +45,11 @@ python -m firmware.harness_server --stub --port 8080 --with-gate
 
 # 契约测试：Agent 的 DeviceBackend ↔ harness 的 HTTP 协议
 python -m unittest discover -s tests -p "test_device_contract.py" -v
+
+# 底盘：TB6612 驱动、模拟器位姿/避障、工具边界（含假 maix 接线）
+python -m unittest discover -s tests -p "test_chassis.py" -v
+python -m unittest discover -s tests -p "test_maix_hal.py" -v
+python -m agent.cli move forward --speed 0.4 --duration 0.4   # 模拟器 CLI 小步前进
 ```
 
 ## 板到货后的自检清单
@@ -61,10 +68,11 @@ python -m unittest discover -s tests -p "test_device_contract.py" -v
 8. **预装检测模型**：`/root/models/yolo11n.mud`（`detect_backend: yolo11`）与 `/root/models/yolov5s.mud`（`yolov5`）均已加载并跑通 `detect()`；`config.json` 默认已填 `yolo11n.mud`。`detect()` 返回的 `Objects` 可 `len()` 与索引迭代（不可切片）；模型约 640×480 输入。
 9. **灯光网关**：`config.json` 的 `lamp_gateway` 填局域网网关地址（米家 / Home Assistant / 红外桥，待定），约定 `POST <gateway>/lamp/<lamp>/<state>`。没填时 `lamp.set` 明确报 501 未接入，Agent 侧按失败降级，不会假装灯动了。
 10. **语音与 IO**：实板核对：① MaixCAM2 音频输入全进程只能初始化一次（重复 `audio.Recorder` 会报 `Busy: ai has been initialized`），因此 `sound_event` 与 `mic_listen` 共用同一个非阻塞 `Recorder`，`mic_listen` 把 PCM 攒够后手动写 WAV；② 非阻塞 `record(100)` 前 1–2 次返回空字节，之后每 100ms 返回 3200 字节；③ `audio.Player(path=wav).play()` 对合法 WAV 返回 `ERR_NONE`（用 440Hz 测试音验证）；④ `tts_url` / `tts_api_key` / `tts_model` 与 `asr_url` / `asr_api_key` / `asr_model` 按官方 OpenAI 兼容端点填好后即可走通，未配置时回 501 并由 Agent 降级；⑤ `gpio_pins` 按 PMOD 丝印填映射后 `gpio.write` 可用。
+11. **底盘（配件到货后）**：先把车轮架空，按 TB6612 模块和红外避障模块丝印填 `chassis` 段：方向脚 `ain1/ain2/bin1/bin2`、PWM `pwma_pin/pwma_pwm/pwmb_pin/pwmb_pwm`、可选 `stby`、红外 `ir_left/ir_right`。电机与舵机不要抢同一块 5V 小电流电源：TB6612 的 VM 接电机电源（常见 6V 电池盒）、VCC 接 3.3V 逻辑、与板子共地，PWM 通道避开云台的 4/5。上电先跑 `python -m agent.cli move forward --speed 0.3 --duration 0.2`（或直接 `POST /tool/chassis/move`）核对车轮转向；若方向相反，对调该侧 `ain1/ain2` 或 `bin1/bin2`。再用手挡红外：默认遮挡输出低电平（`ir_active_low: true`），确认障碍时 `blocked=true` 且车轮立即停；若一直报障或一直不报，先改 `ir_active_low` 或核对丝印。可先设 `allow_no_obstacle_sensor: true` 只测电机，但正式演示前必须装回红外并实测避障距离与停车，最后跑场景 7 和 `test_device_contract.py` 复验。
 
 ## 已知未验证项
 
-- 实板已验证：`camera.Camera`（640×480 RGB888）、`image.resize`+`format()`+`to_format`、`image.load_font` 中文、`image.Color.from_rgb`、`draw_string`、`display.Display`（停 launcher 后）、`pwm.PWM`+`pinmap.set_pin_function`（B2/PWM4、B3/PWM5）、`audio.Recorder`（非阻塞 PCM + 路径写 WAV）、`audio.Player(path=wav).play()`、`ext_dev.imu.IMU('default')`（LSM6DSOW）、`nn.YOLO11` / `nn.YOLOv5`、`harness_server --with-gate`。`tests/test_maix_hal.py` 24 项假 maix 接线测试 + 全套 162 项单测通过。
-- 仍待现场确认：镜头保护膜是否已取下、舵机实际方向/行程/限位（B2、B3 对应的机械轴）、触摸按下事件、扬声器实际音量（代码路径已通，是否出声要现场听）、PMOD 丝印与 `gpio_pins` 映射、官方 TTS/ASR 实际路径与模型名（绑定设备后实测）、灯光网关、门控阈值在真实场景下的取值。
+- 实板已验证：`camera.Camera`（640×480 RGB888）、`image.resize`+`format()`+`to_format`、`image.load_font` 中文、`image.Color.from_rgb`、`draw_string`、`display.Display`（停 launcher 后）、`pwm.PWM`+`pinmap.set_pin_function`（B2/PWM4、B3/PWM5）、`audio.Recorder`（非阻塞 PCM + 路径写 WAV）、`audio.Player(path=wav).play()`、`ext_dev.imu.IMU('default')`（LSM6DSOW）、`nn.YOLO11` / `nn.YOLOv5`、`harness_server --with-gate`。`tests/test_maix_hal.py` 31 项假 maix 接线测试（含底盘 GPIO/PWM/红外与通道冲突）+ 全套 187 项单测通过；底盘驱动仅在假 maix 与模拟器验证，实板 TB6612/红外接线待配件到货。
+- 仍待现场确认：镜头保护膜是否已取下、舵机实际方向/行程/限位（B2、B3 对应的机械轴）、触摸按下事件、扬声器实际音量（代码路径已通，是否出声要现场听）、PMOD 丝印与 `gpio_pins` 映射、官方 TTS/ASR 实际路径与模型名（绑定设备后实测）、灯光网关、门控阈值在真实场景下的取值、底盘方向脚与 PWM 通道、电机极性、红外极性与避障距离、实际停车延迟。
 - `--with-gate` 单进程模式与 RLock 串行化在实板上已启动并正常响应工具调用；「云台转动时门控不抢帧」还要在镜头正常后重点观察。
 - 端侧事件包写 `spool/events.jsonl`，配了 `upload_url` 会 POST 给 Agent 的接收端（PC 上 `python -m agent.cli ingest --port 8090`）；接收端已实现并有端侧→Agent 的 HTTP 回路测试，板上只需把 `upload_url` 与 token 填对（板子到 PC 的 USB 网关是 `10.102.168.100`）。
