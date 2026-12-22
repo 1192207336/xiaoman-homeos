@@ -348,7 +348,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub = p.add_subparsers(dest="command", required=True)
 
     sub.add_parser("doctor", help="环境与配置自检").set_defaults(func=cmd_doctor)
-    sub.add_parser("demo", help="跑七个演示场景并生成报告").set_defaults(func=cmd_demo)
+    sub.add_parser("demo", help="跑八个演示场景并生成报告").set_defaults(func=cmd_demo)
 
     t = sub.add_parser("teach", help="把一句话教成技能")
     t.add_argument("text")

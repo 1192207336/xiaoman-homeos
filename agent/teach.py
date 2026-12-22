@@ -60,6 +60,20 @@ def parse_light(text: str) -> Optional[Tuple[str, str]]:
     return "all", state
 
 
+def parse_reminder(text: str) -> Optional[Dict[str, Any]]:
+    """「每天 8 点提醒我吃药」→ 纯提醒模板；不拍照、不依赖云台和云端。"""
+    if not re.search(r"(吃药|服药|用药)", text):
+        return None
+    if not re.search(r"(提醒|叫我|闹钟|该|记得)", text):
+        return None
+    return {
+        "title": "该吃药了",
+        "body": "到点了，记得按时吃药（{{time}}）",
+        "speech": "提醒你：该吃药了。",
+        "notify_title": "吃药提醒",
+    }
+
+
 def _cn_to_int(token: str) -> Optional[int]:
     if token.isdigit():
         return int(token)
@@ -164,6 +178,41 @@ def propose_skill(text: str, registry: ToolRegistry, store: Optional[SkillStore]
     """规则解析出候选技能（尚未入库）。"""
     now = now or datetime.now()
     trigger = parse_trigger(text)
+
+    reminder = parse_reminder(text)
+    if reminder:
+        if trigger.get("type") == "schedule":
+            skill_id = "daily_med_reminder"
+        elif trigger.get("type") == "voice":
+            skill_id = "voice_med_reminder"
+        else:
+            skill_id = "manual_med_reminder"
+        if store is not None:
+            existing = store.versions(skill_id)
+            if existing:
+                skill_id = "%s_%d" % (skill_id, len(existing) + 1)
+        steps = [
+            {"tool": "screen.show",
+             "args": {"title": reminder["title"], "body": reminder["body"]}},
+            {"tool": "speaker.speak",
+             "args": {"text": reminder["speech"], "level": "info"}},
+            {"tool": "notify.push",
+             "args": {"level": "info", "title": reminder["notify_title"],
+                      "body": reminder["body"]}},
+        ]
+        return Skill(
+            skill_id=skill_id,
+            version=1,
+            description=text.strip(),
+            trigger=trigger,
+            preconditions=[],
+            steps=steps,
+            success_criteria=["提醒已显示并播报"],
+            fallback=["retry_once", "notify_human"],
+            source_text=text.strip(),
+            created=now.replace(microsecond=0).isoformat(),
+        )
+
     objects = find_objects(text)
     if not objects:
         objects = [("home", "画面中是否有需要处理的异常", "异常", "custom")]
@@ -253,6 +302,16 @@ def describe(skill: Skill) -> str:
         when = "听到「%s」时" % trigger.get("phrase", "")
     else:
         when = "你手动触发时"
+
+    if not any(s.get("tool") in ("camera.capture", "vision.judge", "ptz.goto", "ptz.move")
+               for s in skill.steps):
+        title = next((s["args"].get("title", "") for s in skill.steps
+                      if s.get("tool") == "screen.show" and "title" in (s.get("args") or {})), "")
+        title = title or next((s["args"].get("text", "") for s in skill.steps
+                               if s.get("tool") == "speaker.speak"), "到点了")
+        tail = "，并推送提醒" if any(s.get("tool") == "notify.push" for s in skill.steps) else ""
+        return "我学会了「%s」：%s 提醒你「%s」%s。确认吗？" % (
+            skill.skill_id, when, title, tail)
 
     views = []
     for step in skill.steps:

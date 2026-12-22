@@ -72,7 +72,7 @@ python -m agent.cli move forward --speed 0.4 --duration 0.4   # 模拟器 CLI �
 
 ## 已知未验证项
 
-- 实板已验证：`camera.Camera`（640×480 RGB888）、`image.resize`+`format()`+`to_format`、`image.load_font` 中文、`image.Color.from_rgb`、`draw_string`、`display.Display`（停 launcher 后）、`pwm.PWM`+`pinmap.set_pin_function`（B2/PWM4、B3/PWM5）、`audio.Recorder`（非阻塞 PCM + 路径写 WAV）、`audio.Player(path=wav).play()`、`ext_dev.imu.IMU('default')`（LSM6DSOW）、`nn.YOLO11` / `nn.YOLOv5`、`harness_server --with-gate`。`tests/test_maix_hal.py` 31 项假 maix 接线测试（含底盘 GPIO/PWM/红外与通道冲突）+ 全套 187 项单测通过；底盘驱动仅在假 maix 与模拟器验证，实板 TB6612/红外接线待配件到货。
+- 实板已验证：`camera.Camera`（640×480 RGB888）、`image.resize`+`format()`+`to_format`、`image.load_font` 中文、`image.Color.from_rgb`、`draw_string`、`display.Display`（停 launcher 后）、`pwm.PWM`+`pinmap.set_pin_function`（B2/PWM4、B3/PWM5）、`audio.Recorder`（非阻塞 PCM + 路径写 WAV）、`audio.Player(path=wav).play()`、`ext_dev.imu.IMU('default')`（LSM6DSOW）、`nn.YOLO11` / `nn.YOLOv5`、`harness_server --with-gate`。`tests/test_maix_hal.py` 31 项假 maix 接线测试（含底盘 GPIO/PWM/红外与通道冲突）+ 全套 193 项单测通过；底盘驱动仅在假 maix 与模拟器验证，实板 TB6612/红外接线待配件到货。
 - 仍待现场确认：镜头保护膜是否已取下、舵机实际方向/行程/限位（B2、B3 对应的机械轴）、触摸按下事件、扬声器实际音量（代码路径已通，是否出声要现场听）、PMOD 丝印与 `gpio_pins` 映射、官方 TTS/ASR 实际路径与模型名（绑定设备后实测）、灯光网关、门控阈值在真实场景下的取值、底盘方向脚与 PWM 通道、电机极性、红外极性与避障距离、实际停车延迟。
 - `--with-gate` 单进程模式与 RLock 串行化在实板上已启动并正常响应工具调用；「云台转动时门控不抢帧」还要在镜头正常后重点观察。
 - 端侧事件包写 `spool/events.jsonl`，配了 `upload_url` 会 POST 给 Agent 的接收端（PC 上 `python -m agent.cli ingest --port 8090`）；接收端已实现并有端侧→Agent 的 HTTP 回路测试，板上只需把 `upload_url` 与 token 填对（板子到 PC 的 USB 网关是 `10.102.168.100`）。

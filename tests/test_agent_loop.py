@@ -194,6 +194,45 @@ class SkillLoopTest(LoopTestBase):
         self.assertEqual(len(imported.steps), len(skill.steps))
 
 
+class MedicineReminderLoopTest(LoopTestBase):
+    def _reminder_skill(self):
+        now = datetime(2026, 12, 13, 7, 50)
+        skill = propose_skill("每天早上 8 点提醒我吃药", self.registry, self.store, now=now)
+        return register(skill, self.store, self.registry, confirmed=True,
+                        max_steps=self.cfg.safety.max_steps,
+                        quiet_hours=self.cfg.safety.quiet_hours, now=now)
+
+    def test_reminds_at_eight_without_camera_or_cloud(self):
+        skill = self._reminder_skill()
+        now = datetime(2026, 12, 13, 8, 0)
+        record = self.planner([], now=now).run_skill(skill)
+        self.assertEqual(record.status, "success")
+        self.assertEqual([s.tool for s in record.steps],
+                         ["screen.show", "speaker.speak", "notify.push"])
+        screen = self.world.screens[-1]
+        self.assertEqual(screen["title"], "该吃药了")
+        self.assertIn("08:00", screen["body"])
+        self.assertNotIn("{{", screen["body"])
+        self.assertIn("该吃药了", self.world.speeches[-1])
+        notes = self.notifications()
+        self.assertEqual(len(notes), 1)
+        self.assertEqual((notes[0]["level"], notes[0]["title"]), ("info", "吃药提醒"))
+        self.assertIn("08:00", notes[0]["body"])
+        self.assertEqual(self.memory.all(10), [])
+        it = apply_run(skill, record, self.store, self.registry, now)
+        self.assertEqual(it["eval"]["status"], "success")
+        self.assertFalse(it["upgraded"])
+        self.assertEqual(self.store.load("daily_med_reminder").version, 1)
+
+    def test_ptz_fault_does_not_block_reminder(self):
+        skill = self._reminder_skill()
+        self.world.fault("ptz_stuck")
+        record = self.planner([], now=datetime(2026, 12, 13, 8, 0)).run_skill(skill)
+        self.assertEqual(record.status, "success")
+        self.assertIn("该吃药了", self.world.speeches[-1])
+        self.assertTrue(self.notifications())
+
+
 class LampLoopTest(LoopTestBase):
     """技能里的灯：条件成立才动，条件不成立连步骤都不执行。"""
 

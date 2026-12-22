@@ -1,0 +1,22 @@
+skill_id: daily_med_reminder
+version: 1
+description: 每天早上 8:00 提醒吃药：屏幕显示、播报并推送
+trigger:
+  type: schedule
+  cron: 0 8 * * *
+preconditions: []
+steps:
+  - tool: screen.show
+    args:
+      title: 该吃药了
+      body: 到点了，记得按时吃药（{{time}}）
+  - tool: speaker.speak
+    args: {text: "提醒你：该吃药了。", level: info}
+  - tool: notify.push
+    args: {level: info, title: 吃药提醒, body: "到点了，记得按时吃药（{{time}}）"}
+success_criteria:
+  - 提醒已显示并播报
+fallback:
+  - retry_once
+  - notify_human
+source_text: 每天早上 8 点提醒我吃药

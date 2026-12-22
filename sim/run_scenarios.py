@@ -1,4 +1,4 @@
-"""六个演示场景端到端跑通。
+"""演示场景端到端跑通。
 
 不依赖开发板，也不依赖 API key：身体用模拟器，云端理解用带像素校验的替身，
 规划用脚本化后端。场景里的结论都来自合成帧与事件库，不是写死的文本。
@@ -590,6 +590,82 @@ def scenario_chassis(ctx: Ctx) -> Dict[str, Any]:
     return body
 
 
+# ---------------- 场景 8：定时吃药提醒 ----------------
+def scenario_med_reminder(ctx: Ctx) -> Dict[str, Any]:
+    """纯本地提醒闭环：定时技能只动屏幕/播报/通知，云台坏了也不受影响。"""
+    from agent.skills import validate_skill
+
+    now = datetime(2026, 12, 13, 7, 50)
+    ctx.world.default_home()
+    text = "每天早上 8 点提醒我吃药"
+    skill = propose_skill(text, ctx.registry, ctx.store, now=now)
+    recap = describe(skill)
+    registered = register(skill, ctx.store, ctx.registry, confirmed=True,
+                          max_steps=ctx.config.safety.max_steps,
+                          quiet_hours=ctx.config.safety.quiet_hours, now=now)
+
+    run_now = datetime(2026, 12, 13, 8, 0)
+    notes_before = len(_notifications(ctx))
+    rec = ctx.planner([], run_now).run_skill(registered)
+    screen = ctx.world.screens[-1] if ctx.world.screens else {}
+    speech = ctx.world.speeches[-1] if ctx.world.speeches else ""
+    new_notes = _notifications(ctx)[notes_before:]
+
+    # 云台故障、无任何视觉步骤：提醒仍应按时完成，且不写记忆事件
+    events_before = len(ctx.memory.all(500))
+    ctx.world.fault("ptz_stuck")
+    rec_down = ctx.planner([], run_now + timedelta(days=1)).run_skill(registered)
+    speech_down = ctx.world.speeches[-1] if ctx.world.speeches else ""
+    ctx.world.clear_fault("ptz_stuck")
+    events_after = len(ctx.memory.all(500))
+
+    late = propose_skill("每天晚上 11 点半提醒我吃药", ctx.registry, ctx.store, now=now)
+    problems = validate_skill(late, ctx.registry, ctx.config.safety.max_steps,
+                              ctx.config.safety.quiet_hours)
+
+    tools = [s["tool"] for s in registered.steps]
+    ctx.check("一句话固化为提醒技能",
+              registered.skill_id == "daily_med_reminder"
+              and registered.trigger == {"type": "schedule", "cron": "0 8 * * *"}
+              and tools == ["screen.show", "speaker.speak", "notify.push"]
+              and not registered.preconditions,
+              "id=%s cron=%s 步骤=%s" % (registered.skill_id,
+                                         registered.trigger.get("cron"), tools))
+    ctx.check("到点屏幕显示并播报",
+              rec.status == "success"
+              and screen.get("title") == "该吃药了"
+              and "08:00" in screen.get("body", "")
+              and "{{" not in screen.get("body", "")
+              and "该吃药了" in speech,
+              "status=%s title=%s body=%s 播报=%s" % (
+                  rec.status, screen.get("title"), screen.get("body"), speech))
+    ctx.check("到点推送一条吃药提醒通知",
+              len(new_notes) == 1 and new_notes[0].get("level") == "info"
+              and new_notes[0].get("title") == "吃药提醒"
+              and "08:00" in new_notes[0].get("body", ""),
+              json.dumps(new_notes, ensure_ascii=False)[:140])
+    ctx.check("云台故障时提醒仍能完成且不写记忆",
+              rec_down.status == "success" and "该吃药了" in speech_down
+              and events_after == events_before,
+              "status=%s 播报=%s 新增事件=%d" % (
+                  rec_down.status, speech_down, events_after - events_before))
+    ctx.check("静默时段内的定时提醒被静态校验拦下",
+              any("静默时段" in p for p in problems),
+              "；".join(problems)[:120])
+
+    body = {
+        "输入": "「%s」" % text,
+        "复述确认": recap,
+        "技能": {"id": registered.skill_id, "触发": registered.trigger, "步骤": tools},
+        "08:00 执行": {"status": rec.status, "屏幕": screen, "播报": speech,
+                     "通知": new_notes},
+        "云台故障下再次执行": {"status": rec_down.status, "播报": speech_down},
+        "静默时段校验": problems,
+    }
+    ctx.section("场景 8 · 定时吃药提醒", body)
+    return body
+
+
 # ---------------- 边界与降级自检 ----------------
 def scenario_guardrails(ctx: Ctx) -> Dict[str, Any]:
     """安全约束与失败降级的证据：白名单、参数、步数、静默时段、故障降级、连续失败。"""
@@ -727,6 +803,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     scenario_correct_replay(ctx)
     scenario_lamp(ctx)
     scenario_chassis(ctx)
+    scenario_med_reminder(ctx)
     scenario_guardrails(ctx)
     elapsed = time.perf_counter() - t0
 

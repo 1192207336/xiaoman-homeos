@@ -14,8 +14,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from agent.memory import EventStore, HashEmbedder, parse_time_range  # noqa: E402
 from agent.privacy import redact_fields  # noqa: E402
 from agent.skills import CronSpec, Skill, validate_cron, validate_skill  # noqa: E402
-from agent.teach import (describe, parse_clock, parse_light, parse_trigger,  # noqa: E402
-                         propose_skill)
+from agent.teach import (describe, parse_clock, parse_light, parse_reminder,  # noqa: E402
+                         parse_trigger, propose_skill)
 from agent.tools.builtin import build_registry  # noqa: E402
 from agent.tools.registry import ToolValidationError, validate_args  # noqa: E402
 from firmware.gating import Gate, frame_diff  # noqa: E402
@@ -290,6 +290,44 @@ class LampTest(unittest.TestCase):
     def test_plain_teach_has_no_lamp(self):
         skill = propose_skill("以后每晚 10 点检查门窗和燃气", self.reg)
         self.assertFalse([s for s in skill.steps if s["tool"] == "lamp.set"])
+
+
+class MedReminderTest(unittest.TestCase):
+    """定时吃药提醒：只动屏幕/播报/通知，不依赖相机、云台和云端。"""
+
+    def setUp(self):
+        self.reg = build_registry()
+
+    def test_reminder_phrase_and_non_match(self):
+        self.assertIsNotNone(parse_reminder("每天早上 8 点提醒我吃药"))
+        self.assertIsNotNone(parse_reminder("每晚 9 点该服药了"))
+        self.assertIsNone(parse_reminder("每天 8 点提醒我买药"))
+        self.assertIsNone(parse_reminder("帮我看看厨房"))
+
+    def test_reminder_skill_is_local_and_short(self):
+        skill = propose_skill("每天早上 8 点提醒我吃药", self.reg,
+                              now=datetime(2026, 12, 13, 7, 50))
+        self.assertEqual(skill.skill_id, "daily_med_reminder")
+        self.assertEqual(skill.trigger, {"type": "schedule", "cron": "0 8 * * *"})
+        self.assertEqual(skill.preconditions, [])
+        self.assertEqual([s["tool"] for s in skill.steps],
+                         ["screen.show", "speaker.speak", "notify.push"])
+        self.assertEqual(validate_skill(skill, self.reg, 8, "23:00-07:00"), [])
+        text = describe(skill)
+        self.assertIn("daily_med_reminder", text)
+        self.assertIn("每天 08:00", text)
+        self.assertIn("该吃药了", text)
+        self.assertIn("推送提醒", text)
+
+    def test_late_reminder_hits_quiet_hours(self):
+        skill = propose_skill("每天晚上 11 点半提醒我吃药", self.reg)
+        problems = validate_skill(skill, self.reg, 8, "23:00-07:00")
+        self.assertTrue(any("静默时段" in p for p in problems))
+
+    def test_voice_trigger_reminder(self):
+        skill = propose_skill("当我出门了提醒我吃药", self.reg)
+        self.assertEqual(skill.trigger["type"], "voice")
+        self.assertEqual(skill.skill_id, "voice_med_reminder")
 
 
 class GateTest(unittest.TestCase):

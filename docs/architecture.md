@@ -19,7 +19,7 @@
 | --- | --- | --- |
 | `firmware/` | 端侧：门控、云台、底盘、硬件抽象、工具服务 | `gating.py` `ptz.py` `chassis.py` `hal.py` `harness_server.py` `main.py` |
 | `agent/` | 大脑：规划、工具、技能、记忆、纠错、回放、自评、问答、事件接收 | `planner.py` `tools/` `skills.py` `memory.py` `corrections.py` `replay.py` `review.py` `qa.py` `teach.py` `ingest.py` `cli.py` |
-| `sim/` | 模拟器：合成帧 + 带像素校验的云端替身，七个场景端到端 | `world.py` `camera.py` `backends.py` `run_scenarios.py` |
+| `sim/` | 模拟器：合成帧 + 带像素校验的云端替身，八个场景端到端 | `world.py` `camera.py` `backends.py` `run_scenarios.py` |
 | `skills/` | 技能模板（YAML，运行时转 JSON 版本化存储） | `night_check.yaml` `find_charger.yaml` |
 | `tests/` | 单测 + 板端契约测试 + 事件接收 + 纠错回放 + 底盘测试 | `test_core.py` `test_agent_loop.py` `test_device_contract.py` `test_ingest.py` `test_corrections_replay.py` `test_chassis.py` `test_maix_hal.py` |
 

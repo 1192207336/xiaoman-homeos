@@ -12,7 +12,7 @@
 | 松果 CAM 申请表 | ✅ | 2026-12-16 审核通过；**2026-12-21 开发板到货签收**；文案见 `docs/apply-form.md` |
 | 仓库初始化、许可、目录结构 | ✅ | `LICENSE` `.gitignore` `requirements.txt` `config.example.json` |
 | Agent 骨架（规划闭环、工具白名单、安全约束） | ✅ | `agent/planner.py` `agent/tools/` `agent/config.py` |
-| 模拟器与七个场景端到端 | ✅ | `sim/` `python -m sim.run_scenarios`（验收 46/46） |
+| 模拟器与八个场景端到端 | ✅ | `sim/` `python -m sim.run_scenarios`（验收 51/51） |
 | 技能库 MVP（教学、校验、版本、回滚、导入导出） | ✅ | `agent/teach.py` `agent/skills.py` `skills/*.yaml` |
 | 记忆库 MVP（时间+向量+实体检索、脱敏、可删） | ✅ | `agent/memory.py` `agent/qa.py` `agent/privacy.py` |
 | 自评与技能自演化闭环 | ✅ | `agent/review.py`（模拟器内验证升版与回滚） |
@@ -20,7 +20,7 @@
 | 板端工具服务与契约 | ✅ | `firmware/hal.py` `firmware/harness_server.py` `tests/test_device_contract.py`（含 `lamp/set` 路由） |
 | 联动灯光（第五场景） | 🟡 | `lamp.set` 工具 + 条件校验 + 模拟器回路已通；**真实灯控网关待接**（米家 / Home Assistant / 红外） |
 | 板端语音 / IMU / 预装检测 / GPIO 接线 | ✅ | `MaixHAL` 2026-12-21 实板核对：IMU（LSM6DSOW，m/s² 已归一到 g）、音频共用单 Recorder、YOLO11/YOLOv5 可加载、PWM B2/B3、中文字体、屏幕（需先停 `launcher`）；`tests/test_maix_hal.py` 31 项；TTS/ASR 端点与 `gpio_pins` 待填 |
-| 独立单测套件 | ✅ | `python -m unittest discover -s tests`（187 项） |
+| 独立单测套件 | ✅ | `python -m unittest discover -s tests`（193 项） |
 | 采集 800 张并定标注规范 | 🟡 | 采集与标注规范 v1 已定（`train/README.md`：800+300、7 类标签、脱敏与指标）；数据待采（加分项） |
 | 接官方模型 API（MAP 平台，绑定设备领取额度） | ✅ | 2026-12-21 设备绑定完成（`/root/.config/modelbest/`），凭据拷到本机 `.tmp/modelbest/`（不入库）；Agent 新增 `agent/llm/map_sign.py` 设备 P-256 签名并接入 `OpenAICompatClient`；实测 `/v1/models` 10 个模型、`MiniCPM5-15B-A2.5B` 对话与 `tool_calls`、`MiniCPM-V-4.7-1B` 视觉复核、`MiniCPM-OCR-1.0` OCR 脱敏；配额与限流待确认 |
 | 初审材料与投稿作战包 | ✅ | `docs/submission.md`（可粘贴文案、三条硬验收自检表、投稿前清单）+ `docs/video-script.md`（4 分钟分镜） |
@@ -34,6 +34,7 @@
 | 底盘控制 + 避障急停 | 🟡 | 到货前软件已完成：`firmware/chassis.py`（TB6612 电平/占空比、红外轮询、finally 断电）、`chassis.move` 工具与 `harness_server` `/tool/chassis/move`、模拟器位姿与故障注入、`tests/test_chassis.py` 15 项 + 场景 7；配件已下单在途，到板后按 `firmware/README.md` 填 `chassis` 引脚并核对电机方向、红外极性、避障距离与停车 |
 | 双麦 / 扬声器 / 触摸屏 / 六轴 IMU 上板 | 🟡 | IMU/音频通路/Player 播测试音已实板通过；触摸设备 `/dev/input/event1` 已找到（按下坐标待现场点按）；扬声器是否出声、触摸按钮、`tts_url`/`asr_url` 待确认 |
 | 接板上预装 Pose/YOLO 作门控第三路 | 🟡 | `config.json` 已填 `/root/models/yolo11n.mud`（`detect_backend: yolo11`），实板加载与 `detect()` 已跑通（镜头挡住时 0 检出）；镜头取下后核对实际检出 |
+| 定时吃药提醒（本地闭环） | ✅ | 「每天早上 8 点提醒我吃药」→ `daily_med_reminder`（cron 08:00，屏幕+播报+通知，不依赖相机/云台/云端）；实板播报与手机推送通道到货/配置后补测 |
 | 灯光网关对接（`lamp_gateway`） | ⬜ | 通道待定（米家 / Home Assistant / 红外）；未配时板端报 501，Agent 侧降级为人工确认 |
 | 把工具注册进官方 CPM Harness | ⏳ | 官方预装 Agent Runtime 支持扩展工具与 Skill；接口待查《松果 CAM 使用手册》 |
 | 端侧模型部署 v1 | ⬜ | 加分项；部署后填 `detect_model`，门控从两路投票升到三路 |

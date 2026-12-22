@@ -2,7 +2,7 @@
 
 复现：`python -m sim.run_scenarios`（或 `python -m agent.cli demo`）。跑完打印「验收 N / N 通过」，并写出：
 
-- `demo/report-<时间戳>.md`：七个场景的输入、步骤、结论、证据
+- `demo/report-<时间戳>.md`：八个场景的输入、步骤、结论、证据
 - `demo/frames/`：合成关键帧（证据区域所在帧）
 - `data/events.db`、`data/runs/*.json`、`data/skills/`：事件库、执行日志、技能版本
 
@@ -126,6 +126,22 @@
 | 倒车超过 1 秒被工具层拦下 | 抛 `ToolValidationError`，不写入移动日志 |
 | 底盘故障可见，急停命令仍可用 | 前进抛 `ToolError`，`chassis.move stop` 仍返回 `stopped=true` |
 
+## 场景 8 · 定时吃药提醒
+
+输入：「每天早上 8 点提醒我吃药」。
+
+行为：规则解析出 cron `0 8 * * *` 的 3 步技能（`screen.show` → `speaker.speak` → `notify.push`），不拍照、不依赖云台和云端（`preconditions=[]`）。确认入库后 08:00 执行：屏幕显示「该吃药了」与到点时间、播报提醒、写入一条 `info` 级通知；把云台设成故障后再执行，提醒仍照常完成且不写事件记忆；把时间改到 23:30 的同类说法会被静态校验以「静默时段」拦下。
+
+验收：
+
+| 检查项 | 判定 |
+| --- | --- |
+| 一句话固化为提醒技能 | `daily_med_reminder`，cron `0 8 * * *`，步骤只有 screen/speaker/notify |
+| 到点屏幕显示并播报 | 标题「该吃药了」，正文含 `08:00` 无 `{{`，播报含「该吃药了」 |
+| 到点推送一条吃药提醒通知 | 新增 1 条 `info` 通知，标题「吃药提醒」含 `08:00` |
+| 云台故障时提醒仍能完成且不写记忆 | 故障下仍 `success`，新增事件 0 条 |
+| 静默时段内的定时提醒被静态校验拦下 | 23:30 触发被校验报静默时段冲突 |
+
 ## 边界与降级自检
 
 | 检查项 | 判定 |
@@ -146,8 +162,8 @@
 python -m unittest discover -s tests -v
 ```
 
-- `tests/test_core.py`：cron、时间解析、记忆检索与隐私删除、参数校验、技能静态校验、脱敏、门控、云台。
-- `tests/test_agent_loop.py`：规划循环、模板渲染、事件入库与 OCR 脱敏、证据像素校验、自评升版与回滚、失败降级、连续失败、静默时段、步数上限。
+- `tests/test_core.py`：cron、时间解析、记忆检索与隐私删除、参数校验、技能静态校验、提醒技能解析、脱敏、门控、云台。
+- `tests/test_agent_loop.py`：规划循环、模板渲染、事件入库与 OCR 脱敏、证据像素校验、自评升版与回滚、失败降级、连续失败、静默时段、步数上限、定时提醒执行。
 - `tests/test_device_contract.py`：起真 HTTP 的假设备，验证 Agent 的 `DeviceBackend` ↔ 板端 harness 的路由、鉴权、帧下载、故障映射，以及端侧门控循环的事件包。
 - `tests/test_ingest.py`：事件包校验、复核分级（异常 / 看不清 / 无异常）、取不到帧与云端不可用时的降级，以及「端侧门控触发 → POST → 拉帧 → 复核 → 推送入库」的真实 HTTP 回路。
 - `tests/test_corrections_replay.py`：纠错口语解析、事件/实体索引/摘要与来源记录、关联技能升版与回滚、同值不重复、隐私级联删除、回放载荷与旧帧红框、过期提醒与工具参数校验。
