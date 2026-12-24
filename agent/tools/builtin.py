@@ -132,10 +132,25 @@ def _screen_show(args: Dict[str, Any], ctx: ToolContext) -> Dict[str, Any]:
         if not label:
             label = ev.get("label", "")
     result = ctx.backend.screen_show(args["title"], args["body"], args.get("buttons", []),
-                                     image=image_path, bbox=bbox, label=label)
+                                     image=image_path, bbox=bbox, label=label,
+                                     theme=args.get("theme", "dark"))
     return {"shown": True, "title": args["title"], "buttons": args.get("buttons", []),
             "image_frame": image, "bbox": list(bbox) if bbox else [], "label": label,
+            "theme": args.get("theme", "dark"),
             "rendered": result.get("rendered", False)}
+
+
+def _ui_wait_confirm(args: Dict[str, Any], ctx: ToolContext) -> Dict[str, Any]:
+    result = ctx.backend.ui_wait_confirm(timeout=args.get("timeout", 15.0),
+                                         buttons=args.get("buttons", []),
+                                         allow_imu=args.get("allow_imu", True))
+    return {"confirmed": bool(result.get("confirmed", False)),
+            "source": result.get("source", "timeout"),
+            "button": result.get("button", ""),
+            "x": int(result.get("x", 0)),
+            "y": int(result.get("y", 0)),
+            "elapsed_s": float(result.get("elapsed_s", 0.0)),
+            "timed_out": bool(result.get("timed_out", result.get("source") == "timeout"))}
 
 
 def _memory_replay(args: Dict[str, Any], ctx: ToolContext) -> Dict[str, Any]:
@@ -170,8 +185,25 @@ def _speaker_speak(args: Dict[str, Any], ctx: ToolContext) -> Dict[str, Any]:
     level = args.get("level", "info")
     if level != "urgent" and in_quiet_hours(_now(ctx), ctx.config.safety.quiet_hours):
         return {"spoken": False, "reason": "quiet_hours", "text": args["text"]}
-    ctx.backend.speaker_speak(args["text"])
-    return {"spoken": True, "text": args["text"], "level": level}
+    text = args["text"]
+    result: Dict[str, Any] = {}
+    if (hasattr(ctx.backend, "speaker_play_wav") and ctx.cloud is not None
+            and hasattr(ctx.cloud, "tts_synthesize")):
+        try:
+            wav = ctx.cloud.tts_synthesize(text)
+        except ToolError:
+            wav = b""
+        if wav:
+            try:
+                result = ctx.backend.speaker_play_wav(wav) or {}
+            except ToolError:
+                result = {}
+    if not result:
+        result = ctx.backend.speaker_speak(text) or {}
+    obs = {"spoken": True, "text": text, "level": level}
+    if result.get("mode"):
+        obs["mode"] = result["mode"]
+    return obs
 
 
 def _mic_listen(args: Dict[str, Any], ctx: ToolContext) -> Dict[str, Any]:
@@ -211,7 +243,11 @@ def _ocr_extract(args: Dict[str, Any], ctx: ToolContext) -> Dict[str, Any]:
     if not frame_id:
         raise ToolValidationError("ocr.extract 需要先 camera.capture 取帧")
     frame = ctx.frame(frame_id)
-    result = ctx.cloud.ocr_extract(frame, args["fields"])
+    doc_type = args.get("doc_type", "")
+    if doc_type:
+        result = ctx.cloud.ocr_extract(frame, args["fields"], doc_type=doc_type)
+    else:
+        result = ctx.cloud.ocr_extract(frame, args["fields"])
     result.setdefault("frame_id", frame_id)
     return result
 
@@ -312,11 +348,29 @@ def build_registry() -> ToolRegistry:
                          "minItems": 4, "maxItems": 4,
                          "description": "可选，归一化 [x,y,w,h]；缺省取最近一次视觉证据"},
                 "label": {"type": "string", "maxLength": 16, "description": "可选，红框标签"},
+                "theme": {"type": "string", "enum": ["dark", "ok", "warn", "danger"],
+                          "description": "可选，结果卡主题色：danger 红屏拦阻、ok 绿屏通过"},
             },
             "required": ["title", "body"],
             "additionalProperties": False,
         },
         handler=_screen_show,
+    ))
+    reg.register(ToolSpec(
+        name="ui.wait_confirm",
+        description=("等待用户在屏幕上点按大按钮（左半屏=主按钮，右半屏=次按钮）"
+                     "或轻敲板子（IMU）确认；超时返回 confirmed=false。"),
+        parameters={
+            "type": "object",
+            "properties": {
+                "timeout": {"type": "number", "minimum": 0, "maximum": 60},
+                "buttons": {"type": "array", "items": {"type": "string", "maxLength": 8},
+                            "maxItems": 2},
+                "allow_imu": {"type": "boolean"},
+            },
+            "additionalProperties": False,
+        },
+        handler=_ui_wait_confirm,
     ))
     reg.register(ToolSpec(
         name="memory.replay",
@@ -414,6 +468,8 @@ def build_registry() -> ToolRegistry:
             "properties": {
                 "frame_id": {"type": "string", "description": "缺省取最近一次拍摄的首帧"},
                 "fields": {"type": "array", "items": {"type": "string"}, "minItems": 1, "maxItems": 8},
+                "doc_type": {"type": "string", "enum": ["receipt", "medicine"],
+                             "description": "可选，medicine 时按药盒标签抽取药名/规格/用法用量"},
             },
             "required": ["fields"],
             "additionalProperties": False,

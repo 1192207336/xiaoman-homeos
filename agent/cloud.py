@@ -11,7 +11,7 @@ import json
 import mimetypes
 import re
 from pathlib import Path
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from .llm.base import LLMError
 from .privacy import redact_fields
@@ -29,6 +29,12 @@ _JUDGE_SYSTEM = (
 _OCR_SYSTEM = (
     "你是票据字段抽取器。只输出 JSON：{\"fields\": {\"字段名\": \"值\"}}，"
     "画面里没有的字段不要编造。"
+)
+
+_MED_OCR_SYSTEM = (
+    "你是药盒标签识别器。只根据画面读取药盒正面清晰可见的信息，只输出 JSON："
+    "{\"fields\": {\"药名\": \"值\", \"规格\": \"值\", \"用法用量\": \"值\"}}，"
+    "不要 Markdown、不要标题；画面里看不清或没有的字段填空字符串，不要猜测，不要编造。"
 )
 
 
@@ -70,28 +76,66 @@ def _normalize_bbox(bbox: Any) -> List[float]:
     return [round(min(1.0, max(0.0, v)), 4) for v in vals]
 
 
-def _parse_ocr_fields(text: str) -> Dict[str, str]:
+_MD_IMAGE_RE = re.compile(r"!\[[^\]]*\]\([^)]*\)")
+_MD_LINK_RE = re.compile(r"\[([^\]]*)\]\([^)]*\)")
+_OCR_PLACEHOLDERS = {"image", "img", "无", "未知", "看不清", "无法识别", "未识别",
+                     "未识别到", "未找到", "没有", "none", "null", "n/a", "na"}
+
+
+def _strip_md(text: str) -> str:
+    s = _MD_IMAGE_RE.sub(" ", text or "")
+    s = _MD_LINK_RE.sub(r"\1", s)
+    s = s.replace("**", "").replace("__", "").replace("`", "")
+    s = s.strip().strip("*_# ").strip()
+    if s.lower() in _OCR_PLACEHOLDERS:
+        return ""
+    return s
+
+
+def _parse_ocr_fields(text: str, doc_type: str = "") -> Dict[str, str]:
     try:
         raw = _extract_json(text)
     except ToolError as json_err:
         parsed: Dict[str, str] = {}
-        for line in (text or "").splitlines():
-            line = line.strip().lstrip("-*• ").strip()
+        headings: List[str] = []
+        plain: List[str] = []
+        for raw_line in (text or "").splitlines():
+            line = raw_line.strip()
             if not line:
                 continue
+            if line.startswith("#"):
+                heading = _strip_md(line.lstrip("#").strip())
+                if heading:
+                    headings.append(heading)
+                continue
+            line = line.lstrip("-*• ").strip()
+            matched_sep = False
             for sep in ("：", ":"):
                 if sep in line:
                     key, _, value = line.partition(sep)
-                    key, value = key.strip(), value.strip()
+                    key, value = _strip_md(key), _strip_md(value)
                     if key and value:
                         parsed[key] = value
+                    matched_sep = True
                     break
+            if not matched_sep and _strip_md(line):
+                plain.append(_strip_md(line))
+        # 实测 MiniCPM-OCR 常把药名输出成 Markdown 标题或第一行纯文本
+        if doc_type == "medicine" and not any(
+                any(h in key for h in ("药名", "药品", "名称", "通用名", "商品名", "品名"))
+                for key in parsed):
+            candidate = headings[0] if headings else (plain[0] if plain else "")
+            if candidate and len(candidate) <= 40:
+                parsed = {"药名": candidate, **parsed}
         if parsed:
             return parsed
         raise json_err
     fields = raw.get("fields")
     if isinstance(fields, dict):
         return {str(k): str(v) for k, v in fields.items() if k}
+    if isinstance(raw, dict):
+        return {str(k): str(v) for k, v in raw.items()
+                if k and isinstance(v, (str, int, float))}
     return {}
 
 
@@ -138,10 +182,12 @@ def _has_bbox_evidence(result: Dict[str, Any]) -> bool:
 
 
 class LLMCloud(CloudBackend):
-    def __init__(self, client: Any, vision_model: str = "", ocr_model: str = ""):
+    def __init__(self, client: Any, vision_model: str = "", ocr_model: str = "",
+                 tts_model: str = "VoxCPM2"):
         self.client = client
         self.vision_model = vision_model or None
         self.ocr_model = ocr_model or self.vision_model
+        self.tts_model = tts_model or "VoxCPM2"
 
     def _ask_judge(self, prompt: str, urls: List[str]) -> Dict[str, Any]:
         try:
@@ -236,14 +282,32 @@ class LLMCloud(CloudBackend):
             result = self._recheck_crop(frames[0], result)
         return result
 
-    def ocr_extract(self, frame: Dict[str, Any], fields: List[str]) -> Dict[str, Any]:
+    def ocr_extract(self, frame: Dict[str, Any], fields: List[str],
+                    doc_type: str = "") -> Dict[str, Any]:
         url = _data_url(frame.get("path", ""))
-        prompt = "抽取这些字段：%s" % "、".join(fields)
+        if doc_type == "medicine":
+            prompt = ("识别这个药盒上的药名、规格、用法用量。按这些字段返回：%s；"
+                      "看不清的字段留空，不要猜。" % "、".join(fields))
+            system = _MED_OCR_SYSTEM
+        else:
+            prompt = "抽取这些字段：%s" % "、".join(fields)
+            system = _OCR_SYSTEM
         try:
-            res = self.client.chat_vision(prompt, [url], model=self.ocr_model, system=_OCR_SYSTEM)
+            res = self.client.chat_vision(prompt, [url], model=self.ocr_model, system=system)
         except LLMError as e:
             raise ToolError("OCR 模型调用失败: %s" % e) from e
-        picked = _parse_ocr_fields(res.content)
-        return {"fields": redact_fields(picked), "redacted": True,
-                "confidence": 0.8,
-                "frame_id": frame.get("id", ""), "backend": "llm"}
+        picked = _parse_ocr_fields(res.content, doc_type=doc_type)
+        out: Dict[str, Any] = {"fields": redact_fields(picked), "redacted": True,
+                               "confidence": 0.8,
+                               "frame_id": frame.get("id", ""), "backend": "llm"}
+        if doc_type:
+            out["doc_type"] = doc_type
+        return out
+
+    def tts_synthesize(self, text: str, voice: Optional[str] = None) -> bytes:
+        if not hasattr(self.client, "speech"):
+            raise ToolError("当前模型客户端不支持语音合成")
+        try:
+            return self.client.speech(text, model=self.tts_model, voice=voice)
+        except LLMError as e:
+            raise ToolError("语音合成失败: %s" % e) from e

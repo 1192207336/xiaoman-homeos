@@ -9,7 +9,8 @@
     "timeout": 60.0,
     "max_retries": 2,
     "temperature": 0.0,
-    "map_state_dir": ""
+    "map_state_dir": "",
+    "tts_model": "VoxCPM2"
   },
   "device": {
     "backend": "sim",

@@ -258,6 +258,20 @@ class FakeSigner:
         }, raw)
 
 
+class BytesResponse:
+    def __init__(self, raw):
+        self._raw = raw
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def read(self):
+        return self._raw
+
+
 class ClientSigningTest(unittest.TestCase):
     def response(self):
         return {"choices": [{"message": {"role": "assistant", "content": "收到"}}],
@@ -303,6 +317,55 @@ class ClientSigningTest(unittest.TestCase):
         self.assertEqual(res.content, "收到")
         self.assertEqual(len(signer.calls), 2)
         self.assertEqual(len(set(seen)), 2)
+
+    def test_speech_collects_sse_audio_chunks(self):
+        import struct
+
+        signer = FakeSigner()
+        client = OpenAICompatClient("https://api.modelbest.cn/v1", model="m", signer=signer)
+        payload = b"\x00\x00" * 160
+        fmt = b"fmt " + struct.pack("<IHHIIHH", 16, 1, 1, 16000, 32000, 2, 16)
+        data = b"data" + struct.pack("<I", len(payload)) + payload
+        wav = b"RIFF" + struct.pack("<I", 4 + len(fmt) + len(data)) + b"WAVE" + fmt + data
+        part1, part2 = wav[:20], wav[20:]
+        sse = (
+            "event: speech.audio.delta\n"
+            'data: {"type":"speech.audio.delta","audio":"%s"}\n\n'
+            "event: speech.audio.delta\n"
+            'data: {"type":"speech.audio.delta","audio":"%s"}\n\n'
+            "event: speech.audio.done\n"
+            'data: {"type":"speech.audio.done"}\n\n'
+            % (base64.b64encode(part1).decode("ascii"), base64.b64encode(part2).decode("ascii"))
+        ).encode("utf-8")
+        with mock.patch.object(urllib.request, "urlopen",
+                               return_value=BytesResponse(sse)) as m:
+            audio = client.speech("该吃药了", model="VoxCPM2")
+        self.assertEqual(audio, wav)
+        req = m.call_args[0][0]
+        self.assertEqual(req.full_url, "https://api.modelbest.cn/v1/audio/speech")
+        sent = json.loads(req.data.decode("utf-8"))
+        self.assertEqual(sent, {"model": "VoxCPM2", "input": "该吃药了", "response_format": "wav"})
+        headers = {k.lower(): v for k, v in req.header_items()}
+        self.assertEqual(headers["accept"], "text/event-stream")
+        self.assertEqual(headers["authorization"], "Bearer sk-device")
+        self.assertIn("signature", headers)
+
+    def test_speech_finalizes_streaming_wav_header(self):
+        signer = FakeSigner()
+        client = OpenAICompatClient("https://api.modelbest.cn/v1", model="m",
+                                    max_retries=0, signer=signer)
+        import struct
+
+        fmt = b"fmt " + struct.pack("<IHHIIHH", 16, 1, 1, 16000, 32000, 2, 16)
+        raw = (b"RIFF" + b"\xff\xff\xff\xff" + b"WAVE" + fmt
+               + b"data" + b"\xff\xff\xff\xff" + b"\x00\x00" * 8)
+        sse = ('data: {"audio":"%s"}\n\n' % base64.b64encode(raw).decode("ascii")).encode("utf-8")
+        with mock.patch.object(urllib.request, "urlopen", return_value=BytesResponse(sse)):
+            audio = client.speech("hi")
+        self.assertEqual(int.from_bytes(audio[4:8], "little"), len(audio) - 8)
+        data_size_at = 12 + len(fmt) + 4
+        self.assertEqual(int.from_bytes(audio[data_size_at:data_size_at + 4], "little"),
+                         len(audio) - (data_size_at + 4))
 
     def test_plain_bearer_path_unchanged(self):
         client = OpenAICompatClient("https://api.example.com/v1", api_key="sk-plain",

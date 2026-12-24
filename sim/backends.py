@@ -60,6 +60,7 @@ class SimBackend(BodyBackend):
         self.now_fn = now_fn or datetime.now
         self.ptz = PTZ()
         self.move_time_s = move_time_s
+        self.ui_events: List[Dict[str, Any]] = []
 
     # ---- 前置检查 ----
     def check_precondition(self, name: str) -> bool:
@@ -208,11 +209,31 @@ class SimBackend(BodyBackend):
 
     def screen_show(self, title: str, body: str, buttons: List[str],
                     image: Optional[str] = None, bbox: Optional[List[float]] = None,
-                    label: str = "") -> Dict[str, Any]:
+                    label: str = "", theme: str = "dark") -> Dict[str, Any]:
         self.world.screens.append({"title": title, "body": body, "buttons": list(buttons),
                                    "image": image, "bbox": list(bbox) if bbox else [],
-                                   "label": label})
-        return {"rendered": True, "image": bool(image)}
+                                   "label": label, "theme": theme})
+        return {"rendered": True, "image": bool(image), "theme": theme}
+
+    def ui_wait_confirm(self, timeout: float = 15.0,
+                        buttons: Optional[List[str]] = None,
+                        allow_imu: bool = True) -> Dict[str, Any]:
+        labels = list(buttons or [])
+        if self.ui_events:
+            event = dict(self.ui_events.pop(0))
+            button = str(event.get("button", ""))
+            source = str(event.get("source", "touch"))
+            if "confirmed" in event:
+                confirmed = bool(event["confirmed"])
+            elif source == "imu":
+                confirmed = True
+            else:
+                confirmed = not labels or button == labels[0]
+            return {"confirmed": confirmed, "source": source, "button": button,
+                    "x": int(event.get("x", 0)), "y": int(event.get("y", 0)),
+                    "elapsed_s": float(event.get("elapsed_s", 0.0)), "timed_out": False}
+        return {"confirmed": False, "source": "timeout", "button": "",
+                "x": 0, "y": 0, "elapsed_s": 0.0, "timed_out": True}
 
     def speaker_speak(self, text: str) -> Dict[str, Any]:
         self.world.speeches.append(text)
@@ -297,7 +318,8 @@ class SimCloud(CloudBackend):
             "backend": "sim",
         }
 
-    def ocr_extract(self, frame: Dict[str, Any], fields: List[str]) -> Dict[str, Any]:
+    def ocr_extract(self, frame: Dict[str, Any], fields: List[str],
+                    doc_type: str = "") -> Dict[str, Any]:
         preset = frame.get("preset", self.world.preset)
         merged: Dict[str, str] = {}
         labels = []
@@ -315,10 +337,13 @@ class SimCloud(CloudBackend):
             for key, value in merged.items():
                 if want in key or key in want:
                     picked[key] = value
-        return {
+        out = {
             "fields": redact_fields(picked),
             "redacted": True,
             "confidence": 0.9 if picked else 0.0,
             "source": labels,
             "backend": "sim",
         }
+        if doc_type:
+            out["doc_type"] = doc_type
+        return out

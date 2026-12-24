@@ -20,8 +20,11 @@ from agent.tools.registry import ToolError  # noqa: E402
 class _FakeClient:
     def __init__(self, content):
         self.content = content
+        self.calls = []
 
     def chat_vision(self, question, images, model=None, system=""):
+        self.calls.append({"question": question, "images": images, "model": model,
+                           "system": system})
         return ChatResult(content=self.content, model=model or "")
 
 
@@ -44,6 +47,21 @@ class OcrParseTest(unittest.TestCase):
         self.assertEqual(_parse_ocr_fields(text),
                          {"收件人": "张三", "电话": "13800001234", "房间": "厨房"})
 
+    def test_medicine_image_placeholder_is_ignored(self):
+        with self.assertRaises(ToolError):
+            _parse_ocr_fields("![image]()", doc_type="medicine")
+
+    def test_markdown_medicine_heading_becomes_drug_name(self):
+        text = "## 布洛芬缓释胶囊\n\n规格：0.3g\n\n用法用量：口服，一次1粒"
+        self.assertEqual(_parse_ocr_fields(text, doc_type="medicine"),
+                         {"药名": "布洛芬缓释胶囊", "规格": "0.3g",
+                          "用法用量": "口服，一次1粒"})
+
+    def test_markdown_plain_medicine_title_becomes_drug_name(self):
+        text = "**布洛芬缓释胶囊**\n规格：0.3g"
+        self.assertEqual(_parse_ocr_fields(text, doc_type="medicine"),
+                         {"药名": "布洛芬缓释胶囊", "规格": "0.3g"})
+
     def test_unparseable_raises(self):
         with self.assertRaises(ToolError):
             _parse_ocr_fields("看不清")
@@ -58,6 +76,28 @@ class OcrParseTest(unittest.TestCase):
             self.assertTrue(out["redacted"])
             self.assertEqual(out["fields"], {"收件人": "张*", "电话": "138****1234", "房间": "厨房"})
             self.assertEqual(out["backend"], "llm")
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+
+class MedicineOcrTest(unittest.TestCase):
+    def test_ocr_medicine_uses_med_prompt_and_parses_fields(self):
+        tmp = Path(tempfile.mkdtemp())
+        try:
+            frame_path = tmp / "box.jpg"
+            frame_path.write_bytes(b"\xff\xd8\xff\xd9")
+            content = ('{"fields": {"药名": "布洛芬缓释胶囊", "规格": "0.3g",'
+                       ' "用法用量": "口服，一次1粒"}}')
+            client = _FakeClient(content)
+            cloud = LLMCloud(client, ocr_model="MiniCPM-OCR-1.0")
+            out = cloud.ocr_extract({"id": "f1", "path": str(frame_path)},
+                                    ["药名", "规格", "用法用量"], doc_type="medicine")
+            self.assertIn("药盒标签识别器", client.calls[-1]["system"])
+            self.assertIn("药盒", client.calls[-1]["question"])
+            self.assertEqual(out["fields"], {"药名": "布洛芬缓释胶囊", "规格": "0.3g",
+                                             "用法用量": "口服，一次1粒"})
+            self.assertEqual(out["doc_type"], "medicine")
+            self.assertTrue(out["redacted"])
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
 

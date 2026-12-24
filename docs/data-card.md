@@ -9,6 +9,7 @@
 | 数据 | 位置 | 内容 | 保留 |
 | --- | --- | --- | --- |
 | 事件库 | `data/events.db` | 时间、房间、类别、实体、结论、置信度、关键帧路径、证据 bbox、脱敏后的 OCR 文本 | 本地长期保留，可删 |
+| 用药日志 | `data/events.db` 的 `med_logs` 表 | 时间、核验结论（match/mismatch/uncertain）、期望药名、识别药名/剂量、规则 JSON、脱敏 OCR 字段 JSON、是否确认、确认来源（touch/imu/timeout/not_required）与按钮、播报文本、关键帧路径、关联 event_id | 随事件库长期保留，可删 |
 | 关键帧 | `data/frames/`（设备后端下载后） | 触发或巡检时拍的 1–5 张 JPEG | 随事件保留，可删 |
 | 执行日志 | `data/runs/<run_id>.json` | 目标、每步工具与参数、观察、失败原因、自评结论 | 本地长期保留 |
 | 技能版本 | `data/skills/<id>/v<N>.json` | 结构化技能与运行统计 | 长期保留（版本即历史） |
@@ -33,7 +34,7 @@
 
 ## 删除
 
-`agent/memory.py` 提供三个入口，实体表与向量表随事件级联清理：
+`agent/memory.py` 提供三个入口，实体表、向量表、`med_logs` 等关联数据随事件级联清理：
 
 ```python
 store.delete_room("door")                     # 按房间删

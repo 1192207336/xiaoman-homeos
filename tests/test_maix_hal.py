@@ -170,7 +170,12 @@ class FakePlayer:
         self.sample_rate = sample_rate
         self.block = block
         self.played = None
+        self.volume_level = None
         FakePlayer.instances.append(self)
+
+    def volume(self, value=0):
+        self.volume_level = value
+        return 0
 
     def play(self, data=b""):
         self.played = data
@@ -198,6 +203,7 @@ class FakeGPIO:
 class FakeIMU:
     instances = []
     next_read = [0.0, 0.0, 1.0]
+    seq = []
     error = None
 
     def __init__(self, driver, *args, **kwargs):
@@ -207,7 +213,34 @@ class FakeIMU:
     def read(self):
         if FakeIMU.error:
             raise FakeIMU.error
+        if FakeIMU.seq:
+            return list(FakeIMU.seq.pop(0))
         return list(FakeIMU.next_read)
+
+
+class FakeTouchScreen:
+    instances = []
+    reads = []
+
+    def __init__(self, *args, **kwargs):
+        FakeTouchScreen.instances.append(self)
+
+    def read(self):
+        if FakeTouchScreen.reads:
+            return list(FakeTouchScreen.reads.pop(0))
+        return [0, 0, 0]
+
+    def read0(self):
+        return self.read()
+
+    def available(self, timeout=0):
+        return bool(FakeTouchScreen.reads)
+
+    def clear(self):
+        FakeTouchScreen.reads.clear()
+
+    def close(self):
+        pass
 
 
 class FakeObject:
@@ -231,12 +264,14 @@ class FakeYOLO:
 
 
 def _install_fake_maix():
-    for cls in (FakePWM, FakeRecorder, FakePlayer, FakeIMU, FakeYOLO):
-        cls.instances = [] if cls is not FakeGPIO else {}
+    for cls in (FakePWM, FakeRecorder, FakePlayer, FakeIMU, FakeYOLO, FakeTouchScreen):
+        cls.instances = []
+    FakeTouchScreen.reads = []
     FakeGPIO.instances = {}
     FakeYOLO.scores = [0.82, 0.31]
     FakeYOLO.fail = False
     FakeIMU.next_read = [0.0, 0.0, 1.0]
+    FakeIMU.seq = []
     FakeIMU.error = None
     FakeDisplay.error = None
     DRAW_CALLS.clear()
@@ -270,12 +305,14 @@ def _install_fake_maix():
     m_nn = mod("maix.nn", YOLOv5=FakeYOLO, YOLO11=FakeYOLO, YOLOv8=FakeYOLO)
     m_imu = mod("maix.ext_dev.imu", IMU=FakeIMU)
     m_ext = mod("maix.ext_dev", imu=m_imu)
+    m_touchscreen = mod("maix.touchscreen", TouchScreen=FakeTouchScreen)
 
     m_maix = mod("maix", camera=m_camera, display=m_display, err=m_err, image=m_image,
                  pinmap=m_pinmap, pwm=m_pwm, gpio=m_gpio, peripheral=m_peripheral,
-                 audio=m_audio, nn=m_nn, ext_dev=m_ext, time=m_time)
+                 audio=m_audio, nn=m_nn, ext_dev=m_ext, touchscreen=m_touchscreen,
+                 time=m_time)
     for m in (m_maix, m_camera, m_display, m_err, m_image, m_pinmap, m_pwm, m_gpio,
-              m_peripheral, m_audio, m_nn, m_ext, m_imu, m_time):
+              m_peripheral, m_audio, m_nn, m_ext, m_imu, m_touchscreen, m_time):
         sys.modules[m.__name__] = m
 
 
@@ -376,11 +413,57 @@ class MaixHALTest(unittest.TestCase):
         self.assertEqual(Path(result["path"]).read_bytes(), wav)
         self.assertEqual(FakePlayer.instances[-1].path, result["path"])
 
+    def test_speaker_prerecorded_fallback_without_tts_url(self):
+        assets = self.tmp / "assets"
+        assets.mkdir()
+        wav = _wav_bytes()
+        (assets / "med_reminder.wav").write_bytes(wav)
+        hal = self.make_hal(audio_assets_dir=str(assets))
+        result = hal.speaker_speak("提醒你：该吃药了。")
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["mode"], "prerecorded")
+        self.assertEqual(Path(result["path"]).read_bytes(), wav)
+        self.assertEqual(FakePlayer.instances[-1].path, result["path"])
+
+    def test_shipped_reminder_wav_is_valid(self):
+        wav_path = Path(__file__).resolve().parent.parent / "firmware" / "assets" / "med_reminder.wav"
+        self.assertTrue(wav_path.is_file())
+        with wave.open(str(wav_path), "rb") as wf:
+            self.assertEqual((wf.getnchannels(), wf.getsampwidth(), wf.getframerate()),
+                             (1, 2, 16000))
+            self.assertGreater(wf.getnframes() / wf.getframerate(), 1.0)
+
     def test_speaker_without_tts_url_raises(self):
         hal = self.make_hal()
         with self.assertRaises(HALNotReady) as ctx:
             hal.speaker_speak("hello")
         self.assertIn("tts_url", str(ctx.exception))
+
+    def test_speaker_plays_pc_proxy_wav(self):
+        hal = self.make_hal()
+        wav = _wav_bytes(seconds=0.05)
+        result = hal.speaker_play_wav(wav)
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["mode"], "voxcpm2_online")
+        self.assertEqual(result["bytes"], len(wav))
+        self.assertEqual(Path(result["path"]).read_bytes(), wav)
+        self.assertEqual(FakePlayer.instances[-1].path, result["path"])
+        self.assertEqual(FakePlayer.instances[-1].volume_level, 50)
+
+    def test_speaker_muted_when_volume_zero(self):
+        hal = self.make_hal(audio_volume=0)
+        before = len(FakePlayer.instances)
+        result = hal.speaker_play_wav(_wav_bytes(seconds=0.05))
+        self.assertTrue(result["ok"])
+        self.assertTrue(result["muted"])
+        self.assertEqual(len(FakePlayer.instances), before)
+
+    def test_speaker_play_wav_rejects_non_wav(self):
+        hal = self.make_hal()
+        with self.assertRaises(ValueError):
+            hal.speaker_play_wav(b"not-a-wav")
+        with self.assertRaises(ValueError):
+            hal.speaker_play_wav(b"")
 
     def test_mic_records_wav_and_posts_to_asr(self):
         server = FakeServer()
@@ -513,6 +596,64 @@ class MaixHALTest(unittest.TestCase):
         self.assertFalse(result["image"])
         self.assertEqual(DRAW_CALLS[0]["args"][1], 20)
         self.assertEqual(RECT_CALLS, [])
+
+    def test_screen_show_ok_card_draws_green_background_and_big_buttons(self):
+        hal = self.make_hal()
+        result = hal.screen_show("核对通过：布洛芬", "识别到：布洛芬缓释胶囊",
+                                 ["已服药", "稍后提醒"], theme="ok")
+        self.assertTrue(result["rendered"])
+        self.assertEqual(result["theme"], "ok")
+        self.assertEqual(hal.disp.last.color, (12, 104, 58))
+        rects = [c for c in RECT_CALLS if c["args"][1] == 372]
+        self.assertEqual([r["args"] for r in rects],
+                         [(12, 372, 302, 92), (326, 372, 302, 92)])
+        self.assertEqual(rects[0]["kwargs"]["color"], (46, 170, 92))
+        self.assertEqual(rects[1]["kwargs"]["color"], (95, 104, 115))
+        labels = [c["args"][2] for c in DRAW_CALLS]
+        self.assertIn("已服药", labels)
+        self.assertIn("稍后提醒", labels)
+
+    def test_screen_show_danger_card_uses_red_background(self):
+        hal = self.make_hal()
+        result = hal.screen_show("拿错药盒 请勿服用", "识别到：维生素C", [],
+                                 theme="danger")
+        self.assertTrue(result["rendered"])
+        self.assertEqual(hal.disp.last.color, (158, 24, 30))
+        self.assertEqual(RECT_CALLS, [])
+
+    def test_ui_wait_confirm_touch_left_and_right_buttons(self):
+        hal = self.make_hal(ui_settle_s=0)
+        FakeTouchScreen.reads = [[0, 0, 0], [100, 420, 1]]
+        left = hal.ui_wait_confirm(timeout=2, buttons=["已服药", "稍后提醒"])
+        self.assertTrue(left["confirmed"])
+        self.assertEqual(left["source"], "touch")
+        self.assertEqual(left["button"], "已服药")
+        self.assertEqual((left["x"], left["y"]), (100, 420))
+
+        FakeTouchScreen.reads = [[0, 0, 0], [500, 420, 1]]
+        right = hal.ui_wait_confirm(timeout=2, buttons=["已服药", "稍后提醒"])
+        self.assertFalse(right["confirmed"])
+        self.assertEqual(right["source"], "touch")
+        self.assertEqual(right["button"], "稍后提醒")
+
+    def test_ui_wait_confirm_imu_knock_accepts(self):
+        hal = self.make_hal(ui_settle_s=0)
+        FakeIMU.seq = [[0.0, 0.0, 9.80665], [0.0, 0.0, 14.0]]
+        result = hal.ui_wait_confirm(timeout=2, buttons=["已服药", "稍后提醒"],
+                                     allow_imu=True)
+        self.assertTrue(result["confirmed"])
+        self.assertEqual(result["source"], "imu")
+        self.assertEqual(result["button"], "已服药")
+        self.assertGreater(result["acc_delta"], 0.25)
+
+    def test_ui_wait_confirm_timeout(self):
+        hal = self.make_hal(ui_settle_s=0)
+        result = hal.ui_wait_confirm(timeout=0.1, buttons=["已服药", "稍后提醒"],
+                                     allow_imu=False)
+        self.assertFalse(result["confirmed"])
+        self.assertTrue(result["timed_out"])
+        self.assertEqual(result["source"], "timeout")
+        self.assertGreaterEqual(result["elapsed_s"], 0.09)
 
     def test_servo_starts_at_home_center_duty(self):
         self.make_hal()

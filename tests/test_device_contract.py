@@ -106,6 +106,48 @@ class DeviceContractTest(unittest.TestCase):
         self.assertEqual(screen["bbox"], [0.1, 0.2, 0.3, 0.4])
         self.assertEqual(screen["label"], "手表充电器")
 
+    def test_screen_theme_and_ui_wait_confirm_roundtrip(self):
+        shown = self.registry.call("screen.show", {
+            "title": "核对通过：布洛芬", "body": "识别到：布洛芬缓释胶囊",
+            "buttons": ["已服药", "稍后提醒"], "theme": "ok"}, self.ctx)
+        self.assertEqual(shown["theme"], "ok")
+        self.assertEqual(self.hal.screens[-1]["theme"], "ok")
+        self.assertEqual(self.hal.screens[-1]["buttons"], ["已服药", "稍后提醒"])
+
+        self.hal.ui_events.clear()
+        self.hal.ui_events.append({"confirmed": True, "source": "touch",
+                                   "button": "已服药", "x": 100, "y": 400})
+        obs = self.registry.call("ui.wait_confirm", {
+            "timeout": 2, "buttons": ["已服药", "稍后提醒"], "allow_imu": True}, self.ctx)
+        self.assertTrue(obs["confirmed"])
+        self.assertEqual(obs["source"], "touch")
+        self.assertEqual(obs["button"], "已服药")
+        self.assertFalse(obs["timed_out"])
+
+        self.hal.ui_events.append({"confirmed": False, "source": "touch",
+                                   "button": "稍后提醒", "x": 500, "y": 400})
+        later = self.registry.call("ui.wait_confirm", {
+            "timeout": 2, "buttons": ["已服药", "稍后提醒"]}, self.ctx)
+        self.assertFalse(later["confirmed"])
+        self.assertEqual(later["button"], "稍后提醒")
+
+        timeout = self.registry.call("ui.wait_confirm", {
+            "timeout": 0.1, "buttons": ["已服药", "稍后提醒"]}, self.ctx)
+        self.assertFalse(timeout["confirmed"])
+        self.assertTrue(timeout["timed_out"])
+        self.assertEqual(timeout["source"], "timeout")
+
+    def test_ui_wait_confirm_route_rejects_invalid_payload(self):
+        status, payload = self.harness.dispatch("POST", "/tool/ui/wait_confirm", {},
+                                                b'{"timeout": 99}')
+        self.assertEqual(status, 400)
+        self.assertFalse(payload["ok"])
+        status, payload = self.harness.dispatch(
+            "POST", "/tool/ui/wait_confirm", {},
+            b'{"timeout": 1, "buttons": ["a", "b", "c"]}')
+        self.assertEqual(status, 400)
+        self.assertFalse(payload["ok"])
+
     def test_lamp_roundtrip(self):
         obs = self.registry.call("lamp.set", {"lamp": "ceiling", "state": "blink"}, self.ctx)
         self.assertEqual(obs["applied"], True)
@@ -171,6 +213,37 @@ class DeviceContractTest(unittest.TestCase):
             self.assertIn("云台", str(ctx.exception))
         finally:
             self.hal.faults.discard("ptz_stuck")
+
+    def test_pc_proxy_tts_plays_wav_and_falls_back_to_prerecorded(self):
+        from agent.tools.registry import ToolError
+
+        class OnlineCloud:
+            def tts_synthesize(self, text):
+                return b"RIFF" + b"\x00" * 4 + b"WAVEfmt " + b"\x00" * 20
+
+        ctx = ToolContext(backend=self.backend, cloud=OnlineCloud(), config=self.cfg,
+                          now=lambda: datetime(2026, 12, 14, 12, 0, 0))
+        before = len(self.hal.speeches)
+        obs = self.registry.call("speaker.speak", {"text": "该吃药了"}, ctx)
+        self.assertEqual(obs["mode"], "voxcpm2_online")
+        self.assertTrue(self.hal.wavs[-1].startswith(b"RIFF"))
+        self.assertEqual(len(self.hal.speeches), before)
+
+        class OfflineCloud:
+            def tts_synthesize(self, text):
+                raise ToolError("语音合成失败: 网络不可达")
+
+        ctx_offline = ToolContext(backend=self.backend, cloud=OfflineCloud(), config=self.cfg,
+                                  now=lambda: datetime(2026, 12, 14, 12, 0, 0))
+        obs = self.registry.call("speaker.speak", {"text": "离线兜底"}, ctx_offline)
+        self.assertNotIn("mode", obs)
+        self.assertEqual(self.hal.speeches[-1], "离线兜底")
+
+    def test_speaker_play_wav_route_rejects_bad_base64(self):
+        status, payload = self.harness.dispatch("POST", "/tool/speaker/play_wav", {},
+                                                b'{"wav_base64": "not-base64!!"}')
+        self.assertEqual(status, 400)
+        self.assertFalse(payload["ok"])
 
     def test_unknown_route_and_bad_payload(self):
         status, payload = self.harness.dispatch("POST", "/tool/lock/open", {}, b"{}")

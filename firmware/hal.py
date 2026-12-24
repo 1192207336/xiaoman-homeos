@@ -6,7 +6,8 @@ Agent 侧的 BodyBackend 只依赖这里的方法签名，换板子或换 SDK �
   验证 Agent ↔ 板端的 HTTP 契约。
 - MaixHAL：MaixPy v4（MaixCAM2 / AX630C）真实实现；2026-12-21 起在实板上逐项核对：
   摄像头、屏幕（中文思源黑体）、maix.audio 录音/播放、IMU、预装 YOLO、PWM 通道已实测；
-  板上没有 TTS/ASR，播报与听写走 config.json 里配置的 OpenAI 兼容端点，未配置时抛
+  板上没有自带 TTS/ASR：播报优先用 config.json 的 OpenAI 兼容 tts_url；没配时按
+  prerecorded_tts 映射播放随仓库附带的预录音频（如吃药提醒）；两者都没有时抛
   HALNotReady，Agent 侧按失败降级。
 
 帧的 path 一律给可下载的 URL（http://<板>/frames/<文件名>），
@@ -36,6 +37,11 @@ FRAME_H = 480
 
 # 家里实际有的灯位；all 展开成这三路（板端接哪条通道见 firmware/README.md）
 LAMP_IDS = ["ceiling", "desk", "floor"]
+
+# 未配置 tts_url 时可用的本地预录音频（文件名相对 audio_assets_dir）
+DEFAULT_PRERECORDED_TTS = {
+    "提醒你：该吃药了。": "med_reminder.wav",
+}
 
 
 class HALNotReady(RuntimeError):
@@ -73,6 +79,7 @@ class StubHAL:
         self.ptz = ptz_mod.PTZ()
         self.preset = "home"
         self.speeches = []
+        self.wavs = []
         self.screens = []
         self.gpio = {}
         self.lamps = {lid: "off" for lid in LAMP_IDS}
@@ -85,6 +92,7 @@ class StubHAL:
         self.robot = {"x": 0.0, "y": 0.0, "heading": 0.0}
         self.chassis_sensors = {"left": False, "right": False}
         self.chassis_log = []
+        self.ui_events = []
         os.makedirs(self.frames_dir, exist_ok=True)
 
     # ---- 前置检查 ----
@@ -140,15 +148,41 @@ class StubHAL:
         ImageDraw.Draw(img).text((16, 16), "STUB %s #%d" % (preset, index), fill=(230, 230, 230))
         img.save(path, quality=85)
 
-    def screen_show(self, title, body, buttons, image=None, bbox=None, label=""):
+    def screen_show(self, title, body, buttons, image=None, bbox=None, label="",
+                    theme="dark"):
         self.screens.append({"title": title, "body": body, "buttons": list(buttons),
                              "image": image, "bbox": list(bbox) if bbox else [],
-                             "label": label})
-        return {"rendered": True, "image": bool(image)}
+                             "label": label, "theme": theme})
+        return {"rendered": True, "image": bool(image), "theme": theme}
+
+    def ui_wait_confirm(self, timeout=15.0, buttons=None, allow_imu=True):
+        """假设备：测试前往 ui_events 塞按下事件，没塞就按超时返回。"""
+        if self.ui_events:
+            event = dict(self.ui_events.pop(0))
+            labels = list(buttons or [])
+            button = str(event.get("button", ""))
+            source = str(event.get("source", "touch"))
+            if "confirmed" in event:
+                confirmed = bool(event["confirmed"])
+            elif source == "imu":
+                confirmed = True
+            else:
+                confirmed = not labels or button == labels[0]
+            return {"confirmed": confirmed, "source": source, "button": button,
+                    "x": int(event.get("x", 0)), "y": int(event.get("y", 0)),
+                    "elapsed_s": float(event.get("elapsed_s", 0.0)), "timed_out": False}
+        return {"confirmed": False, "source": "timeout", "button": "",
+                "x": 0, "y": 0, "elapsed_s": 0.0, "timed_out": True}
 
     def speaker_speak(self, text):
         self.speeches.append(text)
         return {"ok": True}
+
+    def speaker_play_wav(self, wav):
+        if not wav:
+            raise ValueError("空音频")
+        self.wavs.append(bytes(wav))
+        return {"ok": True, "bytes": len(wav), "mode": "voxcpm2_online"}
 
     def mic_listen(self, seconds):
         if "mic_dead" in self.faults:
@@ -237,6 +271,10 @@ class MaixHAL:
         self.presets = dict(cfg.get("presets") or DEFAULT_PRESETS)
         self.frames_dir = cfg.get("frames_dir", "/root/frames")
         self.audio_dir = cfg.get("audio_dir", "/root/audio")
+        self.audio_assets_dir = (cfg.get("audio_assets_dir")
+                                 or os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets"))
+        self.prerecorded = dict(DEFAULT_PRERECORDED_TTS)
+        self.prerecorded.update(cfg.get("prerecorded_tts") or {})
         self.base_url = (cfg.get("base_url") or "").rstrip("/")
         os.makedirs(self.frames_dir, exist_ok=True)
         os.makedirs(self.audio_dir, exist_ok=True)
@@ -251,6 +289,8 @@ class MaixHAL:
         self._sound_ok = True
         self._imu = None
         self._imu_ok = True
+        self._touch = None
+        self._touch_ok = True
         self._detector = None
         self._detect_ok = True
         self._font = None
@@ -399,7 +439,8 @@ class MaixHAL:
             return None
         return x, y, w, h
 
-    def _render_frame_screen(self, disp, title, body, image, bbox, label, font, extra):
+    def _render_frame_screen(self, disp, title, body, image, bbox, label, font, extra,
+                             theme="dark"):
         img = self._image.load(image)
         if img is None:
             return None
@@ -407,14 +448,15 @@ class MaixHAL:
         if img.width() != width or img.height() != height:
             img = img.resize(width, height, self._image.Fit.FIT_FILL)
         max_chars = max(8, (width - 32) // max(12, self._font_size))
+        colors = self._theme_colors(theme)
         bar_h = 104 if body else 60
         # 顶部信息条不透明，保证标题/结论清晰且不压住下方红框
-        img.draw_rect(0, 0, width, bar_h, color=self._rgb(16, 24, 38), thickness=-1)
-        img.draw_string(16, 10, str(title)[:max_chars], color=self._rgb(255, 255, 255),
+        img.draw_rect(0, 0, width, bar_h, color=self._rgb(*colors["bg"]), thickness=-1)
+        img.draw_string(16, 10, str(title)[:max_chars], color=self._rgb(*colors["title"]),
                         scale=1, **extra)
         if body:
             img.draw_string(16, 64, self._wrap_text(body, max_chars, max_lines=1)[0],
-                            color=self._rgb(205, 214, 225), scale=1, **extra)
+                            color=self._rgb(*colors["body"]), scale=1, **extra)
         box_px = []
         box = self._norm_bbox(bbox)
         if box:
@@ -436,37 +478,160 @@ class MaixHAL:
                 img.draw_string(x0 + 8, ly + 2, text, color=self._rgb(255, 255, 255),
                                 scale=1, **extra)
         disp.show(img)
-        return {"rendered": True, "image": True, "bbox_px": box_px}
+        return {"rendered": True, "image": True, "bbox_px": box_px, "theme": theme}
 
-    def screen_show(self, title, body, buttons, image=None, bbox=None, label=""):
+    _THEMES = {
+        "dark": {"bg": (16, 24, 38), "title": (255, 255, 255), "body": (205, 214, 225),
+                 "primary": (32, 120, 64), "secondary": (95, 104, 115),
+                 "button_fg": (255, 255, 255)},
+        "ok": {"bg": (12, 104, 58), "title": (255, 255, 255), "body": (226, 255, 236),
+               "primary": (46, 170, 92), "secondary": (95, 104, 115),
+               "button_fg": (255, 255, 255)},
+        "danger": {"bg": (158, 24, 30), "title": (255, 255, 255), "body": (255, 232, 232),
+                   "primary": (110, 30, 34), "secondary": (95, 104, 115),
+                   "button_fg": (255, 255, 255)},
+        "warn": {"bg": (150, 100, 12), "title": (255, 255, 255), "body": (255, 246, 220),
+                 "primary": (186, 128, 24), "secondary": (95, 104, 115),
+                 "button_fg": (255, 255, 255)},
+    }
+
+    @classmethod
+    def _theme_colors(cls, theme):
+        return cls._THEMES.get(str(theme or "dark"), cls._THEMES["dark"])
+
+    def _draw_buttons(self, img, width, height, buttons, colors, extra):
+        """底部大按钮：两个按钮左右平分，左键主操作、右键次操作，方便手指点按。"""
+        margin, gap, btn_h = 12, 12, 92
+        n = len(buttons)
+        usable = width - 2 * margin - (n - 1) * gap
+        btn_w = max(60, usable // n)
+        top = height - btn_h - 16
+        cw = max(12, self._font_size)
+        for i, label in enumerate(buttons):
+            x = margin + i * (btn_w + gap)
+            color = colors["primary"] if i == 0 else colors["secondary"]
+            img.draw_rect(x, top, btn_w, btn_h, color=self._rgb(*color), thickness=-1)
+            max_by_width = max(2, (btn_w - 16) // cw)
+            text = str(label)[:min(8, max_by_width)]
+            tx = x + max(8, (btn_w - len(text) * cw) // 2)
+            ty = top + max(6, (btn_h - cw) // 2)
+            img.draw_string(tx, ty, text, color=self._rgb(*colors["button_fg"]),
+                            scale=1, **extra)
+
+    def screen_show(self, title, body, buttons, image=None, bbox=None, label="",
+                    theme="dark"):
         with self._lock:
             disp = self._display()
             font = self._screen_font()
             extra = {"font": font} if font else {}
+            colors = self._theme_colors(theme)
             # 找到目标时展示固定机位原图，红框圈出模型证据区域
             if image and os.path.exists(image):
                 try:
                     rendered = self._render_frame_screen(disp, title, body, image,
-                                                         bbox, label, font, extra)
+                                                         bbox, label, font, extra, theme=theme)
                 except Exception:
                     rendered = None
                 if rendered is not None:
                     return rendered
             # 显式填背景：不指定颜色时缓冲区可能残留上一帧画面，出现花屏或偏色
-            bg = self._rgb(16, 24, 38)
+            bg = self._rgb(*colors["bg"])
             img = self._image.Image(disp.width(), disp.height(),
                                     self._image.Format.FMT_RGB888, bg)
             max_chars = max(8, (disp.width() - 32) // max(12, self._font_size))
-            img.draw_string(16, 20, str(title)[:max_chars], color=self._rgb(255, 255, 255),
+            img.draw_string(16, 20, str(title)[:max_chars], color=self._rgb(*colors["title"]),
                             scale=1, **extra)
-            for i, line in enumerate(self._wrap_text(body, max_chars)):
-                img.draw_string(16, 84 + i * 38, line, color=self._rgb(205, 214, 225),
+            labels = [str(b)[:8] for b in (buttons or [])][:3]
+            line_h = 38
+            button_top = disp.height() - 118 if labels else disp.height() - 44
+            max_lines = max(2, (button_top - 84) // line_h) if labels else 6
+            for i, line in enumerate(self._wrap_text(body, max_chars, max_lines=max_lines)):
+                img.draw_string(16, 84 + i * line_h, line, color=self._rgb(*colors["body"]),
                                 scale=1, **extra)
-            if buttons:
-                img.draw_string(16, disp.height() - 44, " / ".join(buttons),
-                                color=self._rgb(120, 220, 120), scale=1, **extra)
+            if labels:
+                self._draw_buttons(img, disp.width(), disp.height(), labels, colors, extra)
             disp.show(img)
-        return {"rendered": True, "image": False}
+        return {"rendered": True, "image": False, "theme": theme}
+
+    def _touch_state(self):
+        if not self._touch_ok:
+            return None
+        try:
+            with self._lock:
+                if self._touch is None:
+                    from maix import touchscreen
+
+                    self._touch = touchscreen.TouchScreen()
+                values = list(self._touch.read() or [])
+        except Exception:
+            self._touch_ok = False
+            return None
+        if len(values) < 3:
+            return None
+        try:
+            return int(values[0]), int(values[1]), bool(int(values[2]))
+        except (TypeError, ValueError):
+            return None
+
+    def _imu_magnitude_g(self):
+        if not self._imu_ok:
+            return None
+        try:
+            with self._lock:
+                if self._imu is None:
+                    from maix import ext_dev
+
+                    self._imu = ext_dev.imu.IMU(self.cfg.get("imu_driver", "default"))
+                acc = self._imu.read()[:3]
+            return (sum(float(a) ** 2 for a in acc) ** 0.5) / 9.80665
+        except Exception:
+            self._imu_ok = False
+            return None
+
+    def ui_wait_confirm(self, timeout=15.0, buttons=None, allow_imu=True):
+        """等用户点屏幕大按钮或轻敲板子；左半屏=主按钮（已服药），右半屏=次按钮。"""
+        timeout = max(0.0, min(float(timeout), 60.0))
+        labels = [str(b)[:8] for b in (buttons or [])][:2]
+        start = time.time()
+        settle = min(float(self.cfg.get("ui_settle_s", 0.15)), timeout)
+        drain_until = start + settle
+        while time.time() < drain_until:
+            self._touch_state()
+            time.sleep(0.01)
+        threshold = float(self.cfg.get("imu_knock_threshold", 0.25))
+        baseline = self._imu_magnitude_g() if allow_imu else None
+        width = 640
+        try:
+            width = int(self._display().width())
+        except Exception:
+            pass
+        while True:
+            elapsed = time.time() - start
+            state = self._touch_state()
+            if state and state[2]:
+                x, y, _pressed = state
+                if len(labels) <= 1:
+                    idx = 0
+                else:
+                    idx = 0 if x < width / 2.0 else 1
+                button = labels[idx] if idx < len(labels) else ""
+                confirmed = (idx == 0) if labels else True
+                return {"confirmed": confirmed, "source": "touch", "button": button,
+                        "x": x, "y": y, "elapsed_s": round(elapsed, 2),
+                        "timed_out": False}
+            if allow_imu and baseline is not None:
+                mag = self._imu_magnitude_g()
+                if mag is not None and abs(mag - baseline) >= threshold:
+                    button = labels[0] if labels else "confirm"
+                    return {"confirmed": True, "source": "imu", "button": button,
+                            "x": 0, "y": 0, "elapsed_s": round(elapsed, 2),
+                            "timed_out": False,
+                            "acc_delta": round(abs(mag - baseline), 3)}
+            if elapsed >= timeout:
+                return {"confirmed": False, "source": "timeout", "button": "",
+                        "x": 0, "y": 0, "elapsed_s": round(elapsed, 2),
+                        "timed_out": True}
+            time.sleep(0.03)
 
     @staticmethod
     def _http(url, data, headers, timeout=20):
@@ -499,20 +664,54 @@ class MaixHAL:
         except Exception:
             return 0.0
 
+    def _audio_volume(self):
+        try:
+            return max(0, min(100, int(self.cfg.get("audio_volume", 50))))
+        except (TypeError, ValueError):
+            return 50
+
     def _play_file(self, path):
+        volume = self._audio_volume()
+        if volume <= 0:
+            return False
         from maix import audio
 
         player = audio.Player(path=path)
+        try:
+            player.volume(volume)
+        except Exception:
+            pass
         self._err.check_raise(player.play(), "板端音频播放失败")
         seconds = self._wav_duration(path)
         if seconds > 0:
             time.sleep(min(seconds, 30.0))
+        return True
+
+    def _prerecorded_path(self, text):
+        entry = self.prerecorded.get(text)
+        if not entry:
+            return None
+        path = str(entry)
+        candidates = [path] if os.path.isabs(path) else [
+            os.path.join(self.audio_assets_dir, path),
+            os.path.join(self.audio_dir, path),
+        ]
+        for candidate in candidates:
+            if os.path.isfile(candidate):
+                return candidate
+        return None
 
     def speaker_speak(self, text):
-        """文本 → 官方 TTS（OpenAI 兼容 /audio/speech）→ 板上 Player 播报。"""
+        """配了 tts_url 走 OpenAI 兼容 TTS；没配时用预录音频兜底（如吃药提醒）。"""
         url = (self.cfg.get("tts_url") or "").strip()
         if not url:
-            raise HALNotReady("板端语音播报未接入（config.json 缺 tts_url）")
+            prerecorded = self._prerecorded_path(text)
+            if not prerecorded:
+                raise HALNotReady("板端语音播报未接入（config.json 缺 tts_url，且没有匹配的预录音频）")
+            with self._lock:
+                played = self._play_file(prerecorded)
+            return {"ok": True, "path": prerecorded, "bytes": os.path.getsize(prerecorded),
+                    "mode": "prerecorded", "muted": played is False}
         payload = {"model": self.cfg.get("tts_model", "VoxCPM2"), "input": text,
                    "response_format": self.cfg.get("tts_format", "wav")}
         voice = self.cfg.get("tts_voice")
@@ -525,8 +724,24 @@ class MaixHAL:
         with open(path, "wb") as fh:
             fh.write(data)
         with self._lock:
-            self._play_file(path)
-        return {"ok": True, "path": path, "bytes": len(data)}
+            played = self._play_file(path)
+        return {"ok": True, "path": path, "bytes": len(data), "mode": "tts",
+                "muted": played is False}
+
+    def speaker_play_wav(self, wav):
+        """播放 PC 代理 TTS 合成的 WAV（VoxCPM2 经 PC 下发）。"""
+        if not wav:
+            raise ValueError("空音频")
+        data = bytes(wav)
+        if not data.startswith(b"RIFF") or data[8:12] != b"WAVE":
+            raise ValueError("只支持 WAV 音频")
+        path = self._audio_path("tts", ".wav")
+        with self._lock:
+            with open(path, "wb") as fh:
+                fh.write(data)
+            played = self._play_file(path)
+        return {"ok": True, "path": path, "bytes": len(data), "mode": "voxcpm2_online",
+                "muted": played is False}
 
     @staticmethod
     def _pcm_bytes(pcm):

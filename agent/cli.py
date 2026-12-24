@@ -57,7 +57,7 @@ class Runtime:
 
         if cfg.llm.backend == "openai_compat":
             self.llm = build_client(cfg.llm)
-            self.cloud = LLMCloud(self.llm, cfg.llm.vision_model, cfg.llm.ocr_model)
+            self.cloud = LLMCloud(self.llm, cfg.llm.vision_model, cfg.llm.ocr_model, cfg.llm.tts_model)
         else:
             self.llm = ScriptedClient()
 

@@ -6,9 +6,11 @@
 """
 from __future__ import annotations
 
+import base64
 import json
 import re
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -38,7 +40,11 @@ class BodyBackend:
 
     def screen_show(self, title: str, body: str, buttons: List[str],
                     image: Optional[str] = None, bbox: Optional[List[float]] = None,
-                    label: str = "") -> Dict[str, Any]:
+                    label: str = "", theme: str = "dark") -> Dict[str, Any]:
+        raise NotImplementedError
+
+    def ui_wait_confirm(self, timeout: float = 15.0, buttons: Optional[List[str]] = None,
+                        allow_imu: bool = True) -> Dict[str, Any]:
         raise NotImplementedError
 
     def speaker_speak(self, text: str) -> Dict[str, Any]:
@@ -61,7 +67,8 @@ class CloudBackend:
                      evidence: bool = True) -> Dict[str, Any]:
         raise NotImplementedError
 
-    def ocr_extract(self, frame: Dict[str, Any], fields: List[str]) -> Dict[str, Any]:
+    def ocr_extract(self, frame: Dict[str, Any], fields: List[str],
+                    doc_type: str = "") -> Dict[str, Any]:
         raise NotImplementedError
 
 
@@ -74,6 +81,8 @@ class DeviceBackend(BodyBackend):
         "camera_capture": "camera/capture",
         "screen_show": "screen/show",
         "speaker_speak": "speaker/speak",
+        "speaker_play_wav": "speaker/play_wav",
+        "ui_wait_confirm": "ui/wait_confirm",
         "mic_listen": "mic/listen",
         "gpio_write": "gpio/write",
         "lamp_set": "lamp/set",
@@ -89,18 +98,29 @@ class DeviceBackend(BodyBackend):
         self.timeout = timeout
         self.frames_dir = Path(frames_dir) if frames_dir else None
 
+    def _endpoint_url(self, url: str) -> str:
+        """把板端自报的帧地址改写成当前实际连通的 endpoint（USB/热点切换时仍可下载）。"""
+        if not url.startswith(("http://", "https://")):
+            return url
+        parsed = urllib.parse.urlparse(url)
+        path = parsed.path or "/"
+        if parsed.query:
+            path += "?" + parsed.query
+        return self.endpoint + path
+
     def _headers(self) -> Dict[str, str]:
         headers = {"Content-Type": "application/json"}
         if self.token:
             headers["Authorization"] = "Bearer " + self.token
         return headers
 
-    def _call(self, route: str, payload: Dict[str, Any]) -> Dict[str, Any]:
+    def _call(self, route: str, payload: Dict[str, Any],
+              timeout: Optional[float] = None) -> Dict[str, Any]:
         url = "%s/tool/%s" % (self.endpoint, route)
         data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         req = urllib.request.Request(url, data=data, headers=self._headers(), method="POST")
         try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+            with urllib.request.urlopen(req, timeout=timeout or self.timeout) as resp:
                 raw = resp.read().decode("utf-8", "replace")
         except urllib.error.HTTPError as e:
             detail = ""
@@ -173,13 +193,14 @@ class DeviceBackend(BodyBackend):
             for frame in result.get("frames") or []:
                 url = frame.get("path", "")
                 if url.startswith("http://") or url.startswith("https://"):
+                    url = self._endpoint_url(url)
                     frame["remote_path"] = url
                     frame["path"] = str(self._download(url, frame.get("id", "")))
         return result
 
     def screen_show(self, title: str, body: str, buttons: List[str],
                     image: Optional[str] = None, bbox: Optional[List[float]] = None,
-                    label: str = "") -> Dict[str, Any]:
+                    label: str = "", theme: str = "dark") -> Dict[str, Any]:
         payload: Dict[str, Any] = {"title": title, "body": body, "buttons": buttons}
         if image:
             payload["image"] = image
@@ -187,10 +208,26 @@ class DeviceBackend(BodyBackend):
             payload["bbox"] = list(bbox)
         if label:
             payload["label"] = label
+        if theme and theme != "dark":
+            payload["theme"] = theme
         return self._call(self._ROUTES["screen_show"], payload)
+
+    def ui_wait_confirm(self, timeout: float = 15.0, buttons: Optional[List[str]] = None,
+                        allow_imu: bool = True) -> Dict[str, Any]:
+        timeout = max(0.0, min(float(timeout), 60.0))
+        payload = {"timeout": timeout, "buttons": list(buttons or []),
+                   "allow_imu": bool(allow_imu)}
+        return self._call(self._ROUTES["ui_wait_confirm"], payload,
+                          timeout=max(self.timeout, timeout + 5.0))
 
     def speaker_speak(self, text: str) -> Dict[str, Any]:
         return self._call(self._ROUTES["speaker_speak"], {"text": text})
+
+    def speaker_play_wav(self, wav: bytes, timeout: float = 45.0) -> Dict[str, Any]:
+        audio = wav or b""
+        return self._call(self._ROUTES["speaker_play_wav"],
+                          {"wav_base64": base64.b64encode(audio).decode("ascii")},
+                          timeout=max(self.timeout, timeout))
 
     def mic_listen(self, seconds: float) -> Dict[str, Any]:
         return self._call(self._ROUTES["mic_listen"], {"seconds": seconds})

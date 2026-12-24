@@ -8,8 +8,12 @@
   POST /tool/ptz/move        {"yaw": -60, "pitch": 10, "speed": 1.0}
   POST /tool/camera/capture  {"preset": "door", "burst": 3}
   POST /tool/screen/show     {"title": ..., "body": ..., "buttons": [...],
-                              "image": "帧URL或文件名(可选)", "bbox": [x,y,w,h], "label": "..."}
+                              "image": "帧URL或文件名(可选)", "bbox": [x,y,w,h], "label": "...",
+                              "theme": "dark|ok|warn|danger"}
   POST /tool/speaker/speak   {"text": ...}
+  POST /tool/speaker/play_wav {"wav_base64": ...}   # PC 代理 TTS 下发的 WAV
+  POST /tool/ui/wait_confirm {"timeout": 15, "buttons": ["已服药", "稍后提醒"],
+                              "allow_imu": true}      # 等触摸大按钮或 IMU 轻敲
   POST /tool/mic/listen      {"seconds": 2}
   POST /tool/gpio/write      {"pin": 3, "value": 1}
   POST /tool/lamp/set        {"lamp": "ceiling", "state": "blink"}
@@ -30,6 +34,7 @@ PC 联调（假设备）：
 同一块板不要同时另起 main.py：两个进程各开一次摄像头/屏幕/PWM 会抢设备。
 """
 import argparse
+import base64
 import json
 import os
 import socket
@@ -79,11 +84,35 @@ def _screen_show(hal, payload):
     return hal.screen_show(payload["title"], payload.get("body", ""),
                            payload.get("buttons") or [],
                            image=_resolve_frame_ref(hal, payload.get("image")),
-                           bbox=payload.get("bbox"), label=payload.get("label", ""))
+                           bbox=payload.get("bbox"), label=payload.get("label", ""),
+                           theme=payload.get("theme", "dark"))
 
 
 def _speaker_speak(hal, payload):
     return hal.speaker_speak(payload["text"])
+
+
+def _speaker_play_wav(hal, payload):
+    raw = payload["wav_base64"]
+    if not isinstance(raw, str) or not raw:
+        raise ValueError("wav_base64 必须是非空字符串")
+    try:
+        data = base64.b64decode(raw, validate=True)
+    except ValueError as e:
+        raise ValueError("wav_base64 不是合法 Base64") from e
+    return hal.speaker_play_wav(data)
+
+
+def _ui_wait_confirm(hal, payload):
+    timeout = float(payload.get("timeout", 15.0))
+    if timeout < 0 or timeout > 60:
+        raise ValueError("timeout 需在 0–60 秒内")
+    buttons = payload.get("buttons") or []
+    if not isinstance(buttons, list) or len(buttons) > 2:
+        raise ValueError("buttons 最多 2 个")
+    return hal.ui_wait_confirm(timeout=timeout,
+                               buttons=[str(b)[:8] for b in buttons],
+                               allow_imu=bool(payload.get("allow_imu", True)))
 
 
 def _mic_listen(hal, payload):
@@ -109,6 +138,8 @@ ROUTES = {
     "camera/capture": _camera_capture,
     "screen/show": _screen_show,
     "speaker/speak": _speaker_speak,
+    "speaker/play_wav": _speaker_play_wav,
+    "ui/wait_confirm": _ui_wait_confirm,
     "mic/listen": _mic_listen,
     "gpio/write": _gpio_write,
     "lamp/set": _lamp_set,

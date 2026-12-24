@@ -25,6 +25,7 @@ class LLMConfig:
     model: str = ""  # 规划/工具调用模型，例 MiniCPM5-15B
     vision_model: str = ""  # 场景理解模型，例 MiniCPM-V 4.7
     ocr_model: str = ""  # 例 MiniCPM-OCR
+    tts_model: str = "VoxCPM2"  # PC 代理语音合成模型（板端无法直连签名端点时由 PC 合成后下发）
     timeout: float = 60.0
     max_retries: int = 2
     temperature: float = 0.0
@@ -134,6 +135,7 @@ class Config:
             "XIAOMAN_LLM_MODEL": "model",
             "XIAOMAN_VISION_MODEL": "vision_model",
             "XIAOMAN_OCR_MODEL": "ocr_model",
+            "XIAOMAN_TTS_MODEL": "tts_model",
             "XIAOMAN_MAP_STATE_DIR": "map_state_dir",
         }
         for key, attr in llm_map.items():

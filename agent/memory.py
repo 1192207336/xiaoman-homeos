@@ -216,6 +216,28 @@ CREATE TABLE IF NOT EXISTS corrections (
     FOREIGN KEY(event_id) REFERENCES events(id) ON DELETE CASCADE
 );
 CREATE INDEX IF NOT EXISTS idx_corrections_event ON corrections(event_id);
+CREATE TABLE IF NOT EXISTS med_logs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts TEXT NOT NULL,
+    day TEXT NOT NULL,
+    room TEXT DEFAULT '',
+    verdict TEXT NOT NULL,
+    expected TEXT DEFAULT '',
+    observed_name TEXT DEFAULT '',
+    dose TEXT DEFAULT '',
+    rule_json TEXT DEFAULT '{}',
+    ocr_json TEXT DEFAULT '{}',
+    confirmed INTEGER DEFAULT 0,
+    confirm_source TEXT DEFAULT '',
+    confirm_button TEXT DEFAULT '',
+    spoken_text TEXT DEFAULT '',
+    event_id INTEGER,
+    frame_path TEXT DEFAULT '',
+    skill_id TEXT DEFAULT '',
+    FOREIGN KEY(event_id) REFERENCES events(id) ON DELETE SET NULL
+);
+CREATE INDEX IF NOT EXISTS idx_med_logs_ts ON med_logs(ts);
+CREATE INDEX IF NOT EXISTS idx_med_logs_event ON med_logs(event_id);
 """
 
 
@@ -391,6 +413,57 @@ class EventStore:
         self.conn.commit()
         return int(cur.lastrowid)
 
+    # ---- 用药核对日志 ----
+    def add_med_log(self, ts: datetime, verdict: str, expected: str = "",
+                    observed_name: str = "", dose: str = "",
+                    rule: Optional[Dict[str, Any]] = None,
+                    ocr_fields: Optional[Dict[str, Any]] = None,
+                    confirmed: bool = False, confirm_source: str = "",
+                    confirm_button: str = "", event_id: Optional[int] = None,
+                    frame_path: str = "", spoken_text: str = "", skill_id: str = "",
+                    room: str = "") -> int:
+        cur = self.conn.execute(
+            "INSERT INTO med_logs (ts, day, room, verdict, expected, observed_name, dose,"
+            " rule_json, ocr_json, confirmed, confirm_source, confirm_button, spoken_text,"
+            " event_id, frame_path, skill_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (ts.replace(microsecond=0).isoformat(), ts.strftime("%Y-%m-%d"), room, verdict,
+             expected, observed_name, dose, json.dumps(rule or {}, ensure_ascii=False),
+             json.dumps(ocr_fields or {}, ensure_ascii=False), 1 if confirmed else 0,
+             confirm_source, confirm_button, spoken_text,
+             int(event_id) if event_id is not None else None, frame_path, skill_id),
+        )
+        self.conn.commit()
+        return int(cur.lastrowid)
+
+    @staticmethod
+    def _med_row(row: sqlite3.Row) -> Dict[str, Any]:
+        try:
+            rule = json.loads(row["rule_json"] or "{}")
+        except json.JSONDecodeError:
+            rule = {}
+        try:
+            ocr = json.loads(row["ocr_json"] or "{}")
+        except json.JSONDecodeError:
+            ocr = {}
+        return {
+            "id": row["id"], "ts": row["ts"], "day": row["day"], "room": row["room"] or "",
+            "verdict": row["verdict"], "expected": row["expected"],
+            "observed_name": row["observed_name"], "dose": row["dose"],
+            "rule": rule, "ocr_fields": ocr, "confirmed": bool(row["confirmed"]),
+            "confirm_source": row["confirm_source"], "confirm_button": row["confirm_button"],
+            "spoken_text": row["spoken_text"], "event_id": row["event_id"],
+            "frame_path": row["frame_path"], "skill_id": row["skill_id"] or "",
+        }
+
+    def get_med_log(self, log_id: int) -> Optional[Dict[str, Any]]:
+        row = self.conn.execute("SELECT * FROM med_logs WHERE id = ?",
+                                (int(log_id),)).fetchone()
+        return self._med_row(row) if row else None
+
+    def med_logs(self, limit: int = 50) -> List[Dict[str, Any]]:
+        rows = self._rows("SELECT * FROM med_logs ORDER BY id DESC LIMIT ?", (int(limit),))
+        return [self._med_row(r) for r in rows]
+
     def corrections(self, limit: int = 50, event_id: Optional[int] = None) -> List[Dict[str, Any]]:
         sql = "SELECT * FROM corrections"
         params: List[Any] = []
@@ -408,18 +481,21 @@ class EventStore:
 
     # ---- 隐私 ----
     def delete_room(self, room: str) -> int:
+        self.conn.execute("DELETE FROM med_logs WHERE room = ?", (room,))
         cur = self.conn.execute("DELETE FROM events WHERE room = ?", (room,))
         self.conn.commit()
         return cur.rowcount
 
     def delete_range(self, start: datetime, end: datetime) -> int:
-        cur = self.conn.execute("DELETE FROM events WHERE ts >= ? AND ts <= ?",
-                                (start.replace(microsecond=0).isoformat(),
-                                 end.replace(microsecond=0).isoformat()))
+        start_s = start.replace(microsecond=0).isoformat()
+        end_s = end.replace(microsecond=0).isoformat()
+        self.conn.execute("DELETE FROM med_logs WHERE ts >= ? AND ts <= ?", (start_s, end_s))
+        cur = self.conn.execute("DELETE FROM events WHERE ts >= ? AND ts <= ?", (start_s, end_s))
         self.conn.commit()
         return cur.rowcount
 
     def clear(self) -> int:
+        self.conn.execute("DELETE FROM med_logs")
         cur = self.conn.execute("DELETE FROM events")
         self.conn.commit()
         return cur.rowcount
@@ -429,10 +505,12 @@ class EventStore:
         rooms = self._rows("SELECT room, COUNT(*) c FROM events GROUP BY room ORDER BY c DESC")
         days = self.conn.execute("SELECT MIN(day) a, MAX(day) b FROM events").fetchone()
         fixes = self.conn.execute("SELECT COUNT(*) c FROM corrections").fetchone()["c"]
+        meds = self.conn.execute("SELECT COUNT(*) c FROM med_logs").fetchone()["c"]
         return {
             "events": total,
             "rooms": {r["room"]: r["c"] for r in rooms},
             "first_day": days["a"] or "",
             "last_day": days["b"] or "",
             "corrections": fixes,
+            "med_logs": meds,
         }
