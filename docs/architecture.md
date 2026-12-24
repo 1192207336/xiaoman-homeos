@@ -117,7 +117,7 @@
 `firmware/main.py` 触发后把事件包（时间、机位、门控得分与命中原因、帧 URL）写进 `spool/events.jsonl`，配了 `upload_url` 再 POST 一份。POST 失败的事件包进入 `spool/pending.jsonl` 待传队列，主循环每 `upload_retry_s`（默认 5 秒）按 FIFO 补传；有积压时新事件包排在队尾，不越过旧包；队列原子重写（`.tmp` + `os.replace`），清空即删除文件，坏行跳过；重启后从 `pending.jsonl` 继续补传且不重复写 `spool/events.jsonl`。`/gate/stats` 同步输出 `pending_uploads`、`upload_ok`、`upload_failed`、`upload_retried`。Agent 侧由 `agent/ingest.py` 接：
 
 - `POST /ingest`：入站 Bearer token 校验（`ingest.token`），请求体上限 512KB、最多 5 帧，包结构不合法回 400。
-- 拉帧用**板端** token（`device.token`），与入站 token 互不相干；本地路径必须落在数据目录内，远程帧下载后落到 `data/frames/`。
+- 拉帧用**板端** token（`device.token`），与入站 token 互不相干；远程帧地址会改写到当前连通的板端 endpoint（`--device-endpoint` 或 `config.device.endpoint`，保留路径与查询串），USB/热点切换或板端 `base_url` 过期时仍可下载；本地路径必须落在数据目录内，远程帧下载后落到 `data/frames/`。
 - 复核走同一套工具注册表（`vision.judge`），所以白名单、参数校验、通知落盘与规划闭环完全一致。
 - 分级：异常 → `urgent` 推送并播报；看不清 → `human_confirm`；无异常 → `info`。取不到帧或云端不可用时**不给结论**，直接降级为人工确认。
 - 每次接收追加一行到 `data/ingest.jsonl`（门控得分、帧 id、结论、通知 id、事件 id），复盘时能对上端侧触发与云端结论。

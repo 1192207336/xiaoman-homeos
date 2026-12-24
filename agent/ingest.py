@@ -15,6 +15,7 @@ import hmac
 import json
 import re
 import urllib.error
+import urllib.parse
 import urllib.request
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -62,8 +63,20 @@ def validate_package(raw: Any) -> Dict[str, Any]:
     return {"ts": str(raw.get("ts") or ""), "preset": preset, "gate": gate or {}, "frames": out}
 
 
+def _rewrite_frame_url(url: str, endpoint: str) -> str:
+    """把板端自报的帧地址改写到当前连通的 endpoint（USB/热点切换时仍可下载）。"""
+    if not endpoint or not url.startswith(("http://", "https://")):
+        return url
+    parsed = urllib.parse.urlsplit(url)
+    path = parsed.path or "/"
+    if parsed.query:
+        path += "?" + parsed.query
+    return endpoint.rstrip("/") + path
+
+
 def fetch_frames(frames: List[Dict[str, Any]], frames_dir: Path, data_dir: Path,
-                 token: str = "", timeout: float = 10.0) -> List[Dict[str, Any]]:
+                 token: str = "", timeout: float = 10.0,
+                 endpoint: str = "") -> List[Dict[str, Any]]:
     """把帧落到本地：远程 URL 下载，本地路径必须落在数据目录内。"""
     frames_dir.mkdir(parents=True, exist_ok=True)
     root = Path(data_dir).resolve()
@@ -76,12 +89,13 @@ def fetch_frames(frames: List[Dict[str, Any]], frames_dir: Path, data_dir: Path,
                 name += ".jpg"
             dest = frames_dir / name
             headers = {"Authorization": "Bearer " + token} if token else {}
-            req = urllib.request.Request(path, headers=headers, method="GET")
+            fetch_url = _rewrite_frame_url(path, endpoint)
+            req = urllib.request.Request(fetch_url, headers=headers, method="GET")
             try:
                 with urllib.request.urlopen(req, timeout=timeout) as resp:
                     data = resp.read(MAX_FRAME_BYTES + 1)
             except (urllib.error.URLError, OSError) as e:
-                raise ToolError("关键帧下载失败 %s: %s" % (path, e)) from e
+                raise ToolError("关键帧下载失败 %s: %s" % (fetch_url, e)) from e
             if len(data) > MAX_FRAME_BYTES:
                 raise ToolError("关键帧超过 %d 字节上限: %s" % (MAX_FRAME_BYTES, path))
             dest.write_bytes(data)
@@ -107,7 +121,8 @@ class Ingest:
     def __init__(self, config: Any, registry: Any = None, memory: Any = None,
                  backend: Any = None, cloud: Any = None,
                  now_fn: Optional[Callable[[], datetime]] = None,
-                 device_token: str = "", timeout: float = 10.0):
+                 device_token: str = "", timeout: float = 10.0,
+                 device_endpoint: str = ""):
         self.config = config
         self.registry = registry or build_registry()
         self.memory = memory
@@ -116,6 +131,9 @@ class Ingest:
         self.now_fn = now_fn or datetime.now
         self.device_token = device_token
         self.timeout = timeout
+        if not device_endpoint:
+            device_endpoint = getattr(getattr(config, "device", None), "endpoint", "") or ""
+        self.device_endpoint = device_endpoint
         self.log_path = Path(config.data_dir) / "ingest.jsonl"
 
     def handle(self, raw: Any) -> Dict[str, Any]:
@@ -132,7 +150,7 @@ class Ingest:
         }
         try:
             frames = fetch_frames(pkg["frames"], self.config.frames_dir, self.config.data_dir,
-                                  self.device_token, self.timeout)
+                                  self.device_token, self.timeout, self.device_endpoint)
         except ToolError as e:
             return self._degrade(record, pkg, now, "关键帧取不到，无法复核：%s" % e)
 

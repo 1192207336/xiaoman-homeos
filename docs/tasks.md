@@ -20,7 +20,7 @@
 | 板端工具服务与契约 | ✅ | `firmware/hal.py` `firmware/harness_server.py` `tests/test_device_contract.py`（含 `lamp/set` 路由） |
 | 联动灯光（第五场景） | 🟡 | `lamp.set` 工具 + 条件校验 + 模拟器回路已通；**真实灯控网关待接**（米家 / Home Assistant / 红外） |
 | 板端语音 / IMU / 预装检测 / GPIO 接线 | ✅ | `MaixHAL` 2026-12-21 实板核对：IMU（LSM6DSOW，m/s² 已归一到 g）、音频共用单 Recorder、YOLO11/YOLOv5 可加载、PWM B2/B3、中文字体、屏幕（需先停 `launcher`）；`tests/test_maix_hal.py` 41 项；TTS/ASR 端点与 `gpio_pins` 待填 |
-| 独立单测套件 | ✅ | `python -m unittest discover -s tests`（278 项） |
+| 独立单测套件 | ✅ | `python -m unittest discover -s tests`（280 项） |
 | 采集 800 张并定标注规范 | 🟡 | 采集与标注规范 v1 已定（`train/README.md`：800+300、7 类标签、脱敏与指标）；数据待采（加分项） |
 | 接官方模型 API（MAP 平台，绑定设备领取额度） | ✅ | 2026-12-21 设备绑定完成（`/root/.config/modelbest/`），凭据拷到本机 `.tmp/modelbest/`（不入库）；Agent 新增 `agent/llm/map_sign.py` 设备 P-256 签名并接入 `OpenAICompatClient`；实测 `/v1/models` 10 个模型、`MiniCPM5-15B-A2.5B` 对话与 `tool_calls`、`MiniCPM-V-4.7-1B` 视觉复核、`MiniCPM-OCR-1.0` OCR 脱敏；配额与限流待确认 |
 | 初审材料与投稿作战包 | ✅ | `docs/submission.md`（可粘贴文案、三条硬验收自检表、投稿前清单）+ `docs/video-script.md`（4 分钟分镜） |
@@ -40,13 +40,13 @@
 | 端侧门控 vs 全量上云采样 | ✅ | `agent/gate_eval.py` 采样 `GET /gate/stats` 前后快照，输出检查帧数、ready、触发事件包、分路命中、`frames_per_event` 与 `frame_saving_rate`；明确口径为「每帧一次视觉调用 vs 触发事件包数」，提示 `upload_url` 未配置时只写 spool；`tests/test_gate_eval.py` 12 项；2026-12-25 实板：静止桌面 30.2s 检查 139 帧、`passed=0`、0 事件包（`model` 单路命中 81 次被挡下），累计 5048 帧 / 4 事件包、节省 99.9%；报告 `demo/gate-eval-20261225-*.json` |
 | 实板+云端分段耗时实测 | ✅ | `agent/latency_eval.py` 实测 `/health`、`camera.capture`（含帧下载）、门控检查速率与真实 `vision.judge`，输出样本与均值/区间，门控未启动仅记跳过原因；`--ingest` 在临时数据目录调用真实 `Ingest.handle`（包校验→帧落盘→真实复核→`notify.push`→`ingest.jsonl`），不污染主 `data_dir`；`tests/test_latency_eval.py` 15 项；2026-12-25 实板+真实 `MiniCPM-V-4.7-1B`：`/health` 0.019s、取帧 0.063s（0.041–0.083s）、门控 4.62 帧/秒（10.1s/47 帧）、`vision.judge` 1.128s（3 次 0.918–1.470s，3/3 带 bbox；另一次 2.855s 触发裁剪复核并命中），取帧+视觉复核 1.191s；接收复核 `Ingest.handle` 2.127s（3 次 1.078–3.731s，3 次 `normal/info` 并落通知），取帧+接收复核 2.186s；均不含规划/屏幕/播报（接收复核另不含板端 HTTP 上传）；报告 `demo/latency-eval-20261225.json`、`demo/latency-eval-20261225-ingest.json` |
 | 找物彩排自评升版自动重试 | ✅ | `agent/board_demo.py` 首次未达成功且自评升版时自动加载新版技能重跑（默认最多 1 次，`--max-retries 0` 关闭；连续两次失败转 `needs_human_confirm` 后停止；最终执行与自评均为 `success` 才返回 0）；`tests/test_board_demo.py` 8 项；真实实板「首次失败→新版成功」待彩排补录 |
-| 端侧事件包上传待传队列与补传 | ✅ | `firmware/main.py` POST 失败的事件包进 `spool/pending.jsonl`，主循环按 `upload_retry_s`（默认 5s）FIFO 补传；有积压时新包排队；原子重写、清空删除、坏行跳过；重启续传且不重复写 spool；`/gate/stats` 新增 `pending_uploads/upload_ok/upload_failed/upload_retried`；`tests/test_spool_retry.py` 5 项（上传失败→补传成功、持续失败保留队列、重启续传、无 `upload_url` 不生成队列、坏行跳过与部分送达）；2026-12-25 已同步板端并重启 harness，`GET /gate/stats` 返回新字段（`pending_uploads=0/upload_ok=0/upload_failed=0/upload_retried=0`）；板端未配 `upload_url`，真实断网补传待接接收端后复验 |
+| 端侧事件包上传待传队列与补传 | ✅ | `firmware/main.py` POST 失败的事件包进 `spool/pending.jsonl`，主循环按 `upload_retry_s`（默认 5s）FIFO 补传；有积压时新包排队；原子重写、清空删除、坏行跳过；重启续传且不重复写 spool；`/gate/stats` 新增 `pending_uploads/upload_ok/upload_failed/upload_retried`；`tests/test_spool_retry.py` 5 项（上传失败→补传成功、持续失败保留队列、重启续传、无 `upload_url` 不生成队列、坏行跳过与部分送达）；2026-12-25 已同步板端并重启 harness，`GET /gate/stats` 返回新字段；同日板端 StubHAL 模拟门控触发 + PC 真实接收端实测：离线 POST 超时入队 `pending.jsonl`，接收端恢复后板端空闲循环自动补传成功、队列清空，Agent 侧落 2 条接收记录与 2 条通知（真实 HTTP 与真实模型；真机物理触发待现场） |
 | 定时吃药提醒（本地闭环） | ✅ | 「每天早上 8 点提醒我吃药」→ `daily_med_reminder`（cron 08:00，屏幕+播报+通知，不依赖相机/云台/云端）；2026-12-25 实板播报已验证（PC 代理 VoxCPM2 与预录兜底），手机推送通道待补测 |
 | 灯光网关对接（`lamp_gateway`） | ⬜ | 通道待定（米家 / Home Assistant / 红外）；未配时板端报 501，Agent 侧降级为人工确认 |
 | 把工具注册进官方 CPM Harness | ⏳ | 官方预装 Agent Runtime 支持扩展工具与 Skill；接口待查《松果 CAM 使用手册》 |
 | 端侧模型部署 v1 | ⬜ | 加分项；部署后填 `detect_model`，门控从两路投票升到三路 |
 | 场景 1、4 上板跑通 | 🟡 | 初审实板主线改为固定机位找物 + 定时吃药提醒；切换：`XIAOMAN_DEVICE_BACKEND=device XIAOMAN_DEVICE_ENDPOINT=http://<板IP>:8080`；12-25 彩排、12-26 实拍（见 `docs/initial-review-plan.md`） |
-| 端侧事件包 → Agent 的接收端 | ✅ | `agent/ingest.py`（`POST /ingest`）+ `tests/test_ingest.py`；板上把 `upload_url` 指到 `http://<PC>:8090/ingest` |
+| 端侧事件包 → Agent 的接收端 | ✅ | `agent/ingest.py`（`POST /ingest`）+ `tests/test_ingest.py` 17 项；拉帧地址改写到当前连通 endpoint（`--device-endpoint` 或 `config.device.endpoint`，解决板端 `base_url` 过期/热点切换）；2026-12-25 实板（StubHAL 模拟门控触发）→ PC 接收端真实 HTTP 回路：即时上传 1 次、离线入队 1 次、恢复补传 1 次，真实 `MiniCPM-V-4.7-1B` 复核并落通知（stub 帧判 `alert` 仅验证链路，不验证视觉结论）；板上把 `upload_url` 指到 `http://<PC>:8090/ingest`（PC 端口被占时可换，如 18090） |
 | 纠错即学习 + 空间记忆回放 | ✅ | `agent/corrections.py` `agent/replay.py` + `memory.replay` 工具 + CLI `correct`/`replay`；纠错改写事件并留 `corrections` 来源、关联技能校验升版可回滚；回放旧帧红框、位置变化与超 24h 过期提醒；2026-12-25 补：纠正后的实体记入 `stats.entity`，`board_demo` 续用已学最新版并写回自评（纠错后下一轮不回退 v1）；`tests/test_corrections_replay.py` 17 项 + 模拟器场景 6（7 项验收） |
 | 板端语音与 PMOD IO | 🟡 | 音频录放通路已实板核对（单 Recorder 约束、Player 播 WAV 正常）；`tts_url`/`asr_url` 端点与 `gpio_pins` 丝印映射待填；未配时 harness 回 501，Agent 侧已按失败降级处理 |
 | 12-23 前提交含硬件演示的初审版 | 🟡 | 自设节点，非官方截止；**12-24 改为低硬件初审版**（固定机位实板 + 本地提醒，不接线），目标 12-30 提交，见 [docs/initial-review-plan.md](initial-review-plan.md) |
@@ -57,7 +57,7 @@
 | --- | --- | --- |
 | MiniCPM-V LoRA 训练与评测 | ⬜ | 3090；数据与脚本放 `train/` |
 | 技能自演化闭环上板验证 | 🟡 | 模拟器已验证升版、回滚、连续失败转人工；`board_demo` 已接自评升版后自动用新版重试一次（`tests/test_board_demo.py` 8 项）；真实实板「首次失败→新版成功」待彩排补录 |
-| 异常告警链路（门控→复核→分级推送→语音确认） | 🟡 | 接收端与模拟器已验证（含端侧→Agent 的 HTTP 回路测试）；2026-12-25 已实测分段耗时（板端 `/health` 0.019s、取帧 0.063s、门控 4.62 帧/秒、真实 `MiniCPM-V-4.7-1B` 复核均值 1.128s，`demo/latency-eval-20261225.json`；接收复核 `Ingest.handle` 均值 2.127s、3 次 `normal/info` 并落通知，`demo/latency-eval-20261225-ingest.json`）；完整「触发→上传→复核→推送→语音确认」端到端与语音确认待接接收端后补测 |
+| 异常告警链路（门控→复核→分级推送→语音确认） | 🟡 | 接收端与模拟器已验证（含端侧→Agent 的 HTTP 回路测试）；2026-12-25 已实测分段耗时（板端 `/health` 0.019s、取帧 0.063s、门控 4.62 帧/秒、真实 `MiniCPM-V-4.7-1B` 复核均值 1.128s，`demo/latency-eval-20261225.json`；接收复核 `Ingest.handle` 均值 2.127s、3 次 `normal/info` 并落通知，`demo/latency-eval-20261225-ingest.json`）；同日实板→PC 真实 HTTP 链路（StubHAL 模拟门控触发）跑通上传→拉帧→真实复核→通知，含离线入队与恢复补传；剩余：真机物理触发、语音确认与完整端到端计时待彩排补测 |
 | 场景 2 定时执行验证 | ⬜ | 模拟器已验证 cron 解析与次日复判 |
 | 板端 TTS/ASR 接官方 API | ⬜ | 模型列表已确认 `VoxCPM2` 等；`firmware/hal.py` 目前只带 plain Bearer，设备级 key 需补 P-256 签名（Agent 侧实现可参考 `agent/llm/map_sign.py`，板上可用官方 `map_demos`），若官方另发普通 audio key 则直接填 `tts_api_key`/`asr_api_key` |
 
@@ -80,7 +80,7 @@
 
 1. `MaixHAL` 2026-12-21 首轮实板核对通过：摄像头、屏幕中文（需 `systemctl stop launcher`）、PWM B2/PWM4 与 B3/PWM5、触摸设备、IMU（LSM6DSOW，m/s²）、YOLO11/YOLOv5、音频录放、`harness_server --with-gate`；2026-12-25 补测：主题结果卡（`ok/warn/danger`）与底部大按钮、触摸左半确认 `(126,442)`、空闲超时、VoxCPM2 WAV 播放；仍待现场确认：舵机方向/限位、右键与 IMU 轻敲手势、GPIO 丝印。已修多处上板坑：中文字体、`to_format` 已是灰度就跳过、定时/门控与工具服务单进程共享 HAL、触摸残留（等待 settle 后再读）、VoxCPM2 SSE 聚合与流式 WAV 头修复；12-21 另修：屏幕懒打开（launcher 占用时报可操作错误）、IMU 按 9.80665 归一、音频共用单 Recorder + 手动写 WAV、舵机上电停中位、默认引脚改为 B2/B3。
 2. 底盘硬件未装板：`firmware/chassis.py` 与 `MaixHAL._chassis_driver()` 只在假 maix 与模拟器上验证；到货后必须按 `firmware/README.md` 填 `chassis` 配置（方向脚、PWMA/PWMB、`ir_left`/`ir_right`、`pwm_freq`、`max_*`）并先架空车轮做转向与避障实测，确认丝印、TB6612 电机极性、红外 `ir_active_low` 极性和避障距离；未配红外时前进/转向默认拒绝。
-3. ~~端侧事件包上传失败时只留在 `spool/events.jsonl`，没有补传/重试~~ 2026-12-25 已解决：失败事件包进入 `spool/pending.jsonl`，主循环按 `upload_retry_s`（默认 5s）FIFO 补传，重启续传且不重复写 spool，并把补传统计写入 `/gate/stats`（`pending_uploads/upload_ok/upload_failed/upload_retried`）；`tests/test_spool_retry.py` 5 项通过；2026-12-25 已同步板端并核对 `/gate/stats` 新字段，真实断开/恢复接收端补传待复验。
+3. ~~端侧事件包上传失败时只留在 `spool/events.jsonl`，没有补传/重试~~ 2026-12-25 已解决：失败事件包进入 `spool/pending.jsonl`，主循环按 `upload_retry_s`（默认 5s）FIFO 补传，重启续传且不重复写 spool，并把补传统计写入 `/gate/stats`（`pending_uploads/upload_ok/upload_failed/upload_retried`）；`tests/test_spool_retry.py` 5 项通过；2026-12-25 已同步板端并核对 `/gate/stats` 新字段，并在板端用 StubHAL 模拟触发 + PC 接收端复验了真实断开（POST 超时入队）/恢复（空闲循环补传成功、队列清空）流程。
 4. 板端语音/ASR 依赖 `tts_url` / `asr_url` 的 OpenAI 兼容端点，官方模型列表已确认；板上 `firmware/hal.py` 目前是 plain Bearer，用设备绑定 key 需补 P-256 请求签名（Agent 侧 `agent/llm/map_sign.py` 已验证可用）；初审播报已改走 PC 代理 VoxCPM2 → `speaker/play_wav`（实板验证），板端原生签名端点留到后续；触摸左键/超时已实测，右键与 IMU 轻敲仅单测/假设备，门控阈值待板测。
 5. 真实模型的证据区域不做像素校验（`verified: None`），只有模拟器的替身会逐帧比对；上板后如需强校验要另做。
 6. 记忆检索用本地字符 n-gram 嵌入，够排先后但不是语义模型；换 bge-small 只需实现 `Embedder`。

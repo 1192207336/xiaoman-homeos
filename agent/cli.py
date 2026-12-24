@@ -326,11 +326,13 @@ def cmd_ingest(args: argparse.Namespace) -> int:
     host = args.host or cfg.ingest.host
     port = args.port or cfg.ingest.port
     token = cfg.ingest.token
+    device_endpoint = args.device_endpoint or cfg.device.endpoint
     ingest = Ingest(cfg, rt.registry, rt.memory, rt.backend, rt.cloud,
-                    device_token=cfg.device.token)
+                    device_token=cfg.device.token, device_endpoint=device_endpoint)
     server = serve(ingest, host, port, token)
     print("事件接收端：http://%s:%d/ingest（入站 token：%s）"
           % (host, server.server_port, "已启用" if token else "未设置"))
+    print("拉帧地址：%s" % (ingest.device_endpoint or "按事件包原样"))
     print("接收记录：%s" % ingest.log_path)
     try:
         server.serve_forever()
@@ -391,6 +393,7 @@ def build_parser() -> argparse.ArgumentParser:
     ing = sub.add_parser("ingest", help="起端侧事件包接收端（POST /ingest）")
     ing.add_argument("--host", help="缺省取配置 ingest.host")
     ing.add_argument("--port", type=int, help="缺省取配置 ingest.port")
+    ing.add_argument("--device-endpoint", help="拉帧用的板端地址，缺省取配置 device.endpoint")
     ing.set_defaults(func=cmd_ingest)
 
     e = sub.add_parser("events", help="列出事件记忆")

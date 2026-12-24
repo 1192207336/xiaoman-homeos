@@ -15,12 +15,13 @@ import unittest
 import urllib.error
 import urllib.request
 from datetime import datetime
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from agent.config import Config  # noqa: E402
-from agent.ingest import Ingest, IngestError, serve, validate_package  # noqa: E402
+from agent.ingest import Ingest, IngestError, fetch_frames, serve, validate_package  # noqa: E402
 from agent.memory import EventStore  # noqa: E402
 from agent.tools.builtin import build_registry  # noqa: E402
 from agent.tools.registry import ToolError  # noqa: E402
@@ -57,6 +58,38 @@ def _free_port() -> int:
     port = s.getsockname()[1]
     s.close()
     return port
+
+
+class _FrameServer:
+    """本地板端帧服务替身：记录请求路径与 Authorization，返回最小 JPEG 字节。"""
+
+    def __init__(self):
+        self.requests = []
+        outer = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                outer.requests.append((self.path, self.headers.get("Authorization")))
+                if self.path.startswith("/frames/"):
+                    body = b"\xff\xd8\xff\xd9JPEG"
+                    self.send_response(200)
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+                else:
+                    self.send_response(404)
+                    self.end_headers()
+
+            def log_message(self, *args):
+                pass
+
+        self.httpd = HTTPServer(("127.0.0.1", 0), Handler)
+        self.url = "http://127.0.0.1:%d" % self.httpd.server_port
+        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+
+    def close(self):
+        self.httpd.shutdown()
+        self.httpd.server_close()
 
 
 def _package(frames, preset="door", gate=None):
@@ -189,6 +222,28 @@ class IngestTest(unittest.TestCase):
             _package([{"id": "s", "path": str(outside), "preset": "door"}]))
         self.assertEqual(result["status"], "degraded")
         self.assertIn("数据目录", result["reason"])
+
+    def test_fetch_frames_rewrites_stale_url_with_token(self):
+        srv = _FrameServer()
+        self.addCleanup(srv.close)
+        out = fetch_frames(
+            [{"id": "stale.jpg", "path": "http://192.0.2.10:8080/frames/old.jpg?x=1"}],
+            self.cfg.frames_dir, self.cfg.data_dir, token="board-token", endpoint=srv.url)
+        self.assertEqual(srv.requests, [("/frames/old.jpg?x=1", "Bearer board-token")])
+        self.assertTrue(Path(out[0]["path"]).exists())
+        self.assertEqual(Path(out[0]["path"]).read_bytes(), b"\xff\xd8\xff\xd9JPEG")
+
+    def test_ingest_rewrites_stale_frame_url_via_device_endpoint(self):
+        srv = _FrameServer()
+        self.addCleanup(srv.close)
+        self.cfg.device.endpoint = srv.url
+        result = self._ingest(FakeCloud({"conclusion": "画面无异常", "abnormal": False,
+                                         "confidence": 0.9})).handle(
+            _package([{"id": "stale", "path": "http://192.0.2.10:8080/frames/old.jpg",
+                       "preset": "door"}]))
+        self.assertEqual(result["status"], "normal")
+        self.assertEqual(srv.requests, [("/frames/old.jpg", None)])
+        self.assertTrue((self.cfg.frames_dir / "stale.jpg").exists())
 
     def test_unreachable_frame_url_degrades(self):
         result = self._ingest(FakeCloud({"conclusion": "x"})).handle(
