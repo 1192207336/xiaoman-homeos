@@ -20,7 +20,7 @@
 | 板端工具服务与契约 | ✅ | `firmware/hal.py` `firmware/harness_server.py` `tests/test_device_contract.py`（含 `lamp/set` 路由） |
 | 联动灯光（第五场景） | 🟡 | `lamp.set` 工具 + 条件校验 + 模拟器回路已通；**真实灯控网关待接**（米家 / Home Assistant / 红外） |
 | 板端语音 / IMU / 预装检测 / GPIO 接线 | ✅ | `MaixHAL` 2026-12-21 实板核对：IMU（LSM6DSOW，m/s² 已归一到 g）、音频共用单 Recorder、YOLO11/YOLOv5 可加载、PWM B2/B3、中文字体、屏幕（需先停 `launcher`）；`tests/test_maix_hal.py` 41 项；TTS/ASR 端点与 `gpio_pins` 待填 |
-| 独立单测套件 | ✅ | `python -m unittest discover -s tests`（263 项） |
+| 独立单测套件 | ✅ | `python -m unittest discover -s tests`（275 项） |
 | 采集 800 张并定标注规范 | 🟡 | 采集与标注规范 v1 已定（`train/README.md`：800+300、7 类标签、脱敏与指标）；数据待采（加分项） |
 | 接官方模型 API（MAP 平台，绑定设备领取额度） | ✅ | 2026-12-21 设备绑定完成（`/root/.config/modelbest/`），凭据拷到本机 `.tmp/modelbest/`（不入库）；Agent 新增 `agent/llm/map_sign.py` 设备 P-256 签名并接入 `OpenAICompatClient`；实测 `/v1/models` 10 个模型、`MiniCPM5-15B-A2.5B` 对话与 `tool_calls`、`MiniCPM-V-4.7-1B` 视觉复核、`MiniCPM-OCR-1.0` OCR 脱敏；配额与限流待确认 |
 | 初审材料与投稿作战包 | ✅ | `docs/submission.md`（可粘贴文案、三条硬验收自检表、投稿前清单）+ `docs/video-script.md`（4 分钟分镜） |
@@ -38,6 +38,7 @@
 | 药盒 OCR 批量评测 | ✅ | `agent/med_eval.py`：清单 JSON 按 `repeat` 展开逐次试跑，按期望结论/条件/药盒分组统计，OCR 异常记 `ocr_errors` 且不计正确、字段脱敏；`tests/test_med_eval.py` 8 项；2026-12-25 合成标签真实 `MiniCPM-OCR-1.0` 评测：基线 2 盒 × 2 次 4/4、平均 3.81s/次；多条件 2 盒 × 正常光/微暗光/轻微倾斜 × 2 次共 12/12 正确、平均 2.42s/次（单次 0.92–10.65s），三条件各 4/4；真实药盒多光照/倾斜实拍清单待补 |
 | 接板上预装 Pose/YOLO 作门控第三路 | 🟡 | `config.json` 已填 `/root/models/yolo11n.mud`（`detect_backend: yolo11`），实板加载与 `detect()` 已跑通（镜头挡住时 0 检出）；镜头取下后核对实际检出。**门控诚实统计**已加：`GET /gate/stats` 返回 `frames_checked/passed/blocked/triggered/uploads/route_hits/last` 与 `upload_url_configured`，未启动门控时 `enabled=false` 不伪造；2026-12-25 实板静止桌面 3.2s 检查 15 帧、`passed=0`、`triggered=0`，`route_hits.model=7` 仅单路命中被挡下 |
 | 端侧门控 vs 全量上云采样 | ✅ | `agent/gate_eval.py` 采样 `GET /gate/stats` 前后快照，输出检查帧数、ready、触发事件包、分路命中、`frames_per_event` 与 `frame_saving_rate`；明确口径为「每帧一次视觉调用 vs 触发事件包数」，提示 `upload_url` 未配置时只写 spool；`tests/test_gate_eval.py` 12 项；2026-12-25 实板：静止桌面 30.2s 检查 139 帧、`passed=0`、0 事件包（`model` 单路命中 81 次被挡下），累计 5048 帧 / 4 事件包、节省 99.9%；报告 `demo/gate-eval-20261225-*.json` |
+| 实板+云端分段耗时实测 | ✅ | `agent/latency_eval.py` 实测 `/health`、`camera.capture`（含帧下载）、门控检查速率与真实 `vision.judge`，输出样本与均值/区间，门控未启动仅记跳过原因；`tests/test_latency_eval.py` 12 项；2026-12-25 实板+真实 `MiniCPM-V-4.7-1B`：`/health` 0.019s、取帧 0.063s（0.041–0.083s）、门控 4.62 帧/秒（10.1s/47 帧）、`vision.judge` 1.128s（3 次 0.918–1.470s，3/3 带 bbox；另一次 2.855s 触发裁剪复核并命中），取帧+视觉复核 1.191s（不含规划/屏幕/播报）；报告 `demo/latency-eval-20261225.json` |
 | 找物彩排自评升版自动重试 | ✅ | `agent/board_demo.py` 首次未达成功且自评升版时自动加载新版技能重跑（默认最多 1 次，`--max-retries 0` 关闭；连续两次失败转 `needs_human_confirm` 后停止；最终执行与自评均为 `success` 才返回 0）；`tests/test_board_demo.py` 8 项；真实实板「首次失败→新版成功」待彩排补录 |
 | 端侧事件包上传待传队列与补传 | ✅ | `firmware/main.py` POST 失败的事件包进 `spool/pending.jsonl`，主循环按 `upload_retry_s`（默认 5s）FIFO 补传；有积压时新包排队；原子重写、清空删除、坏行跳过；重启续传且不重复写 spool；`/gate/stats` 新增 `pending_uploads/upload_ok/upload_failed/upload_retried`；`tests/test_spool_retry.py` 5 项（上传失败→补传成功、持续失败保留队列、重启续传、无 `upload_url` 不生成队列、坏行跳过与部分送达）；2026-12-25 已同步板端并重启 harness，`GET /gate/stats` 返回新字段（`pending_uploads=0/upload_ok=0/upload_failed=0/upload_retried=0`）；板端未配 `upload_url`，真实断网补传待接接收端后复验 |
 | 定时吃药提醒（本地闭环） | ✅ | 「每天早上 8 点提醒我吃药」→ `daily_med_reminder`（cron 08:00，屏幕+播报+通知，不依赖相机/云台/云端）；2026-12-25 实板播报已验证（PC 代理 VoxCPM2 与预录兜底），手机推送通道待补测 |
@@ -56,7 +57,7 @@
 | --- | --- | --- |
 | MiniCPM-V LoRA 训练与评测 | ⬜ | 3090；数据与脚本放 `train/` |
 | 技能自演化闭环上板验证 | 🟡 | 模拟器已验证升版、回滚、连续失败转人工；`board_demo` 已接自评升版后自动用新版重试一次（`tests/test_board_demo.py` 8 项）；真实实板「首次失败→新版成功」待彩排补录 |
-| 异常告警链路（门控→复核→分级推送→语音确认） | ⬜ | 接收端与模拟器已验证（含端侧→Agent 的 HTTP 回路测试），上板补实测延迟与语音确认 |
+| 异常告警链路（门控→复核→分级推送→语音确认） | 🟡 | 接收端与模拟器已验证（含端侧→Agent 的 HTTP 回路测试）；2026-12-25 已实测分段耗时（板端 `/health` 0.019s、取帧 0.063s、门控 4.62 帧/秒、真实 `MiniCPM-V-4.7-1B` 复核均值 1.128s，`demo/latency-eval-20261225.json`）；完整「触发→上传→复核→推送→语音确认」端到端与语音确认待接接收端后补测 |
 | 场景 2 定时执行验证 | ⬜ | 模拟器已验证 cron 解析与次日复判 |
 | 板端 TTS/ASR 接官方 API | ⬜ | 模型列表已确认 `VoxCPM2` 等；`firmware/hal.py` 目前只带 plain Bearer，设备级 key 需补 P-256 签名（Agent 侧实现可参考 `agent/llm/map_sign.py`，板上可用官方 `map_demos`），若官方另发普通 audio key 则直接填 `tts_api_key`/`asr_api_key` |
 

@@ -1,0 +1,127 @@
+{
+  "endpoint": "http://192.168.137.222:8080",
+  "generated_at": "2026-12-25T01:13:35",
+  "preset": "home",
+  "question": "画面里有没有需要处理的异常？",
+  "device_backend": "device",
+  "llm_backend": "openai_compat",
+  "health": {
+    "latency": {
+      "n": 3,
+      "mean_s": 0.019,
+      "min_s": 0.005,
+      "max_s": 0.026,
+      "samples_s": [
+        0.025,
+        0.005,
+        0.026
+      ]
+    },
+    "hal": "MaixHAL",
+    "preset": "home"
+  },
+  "capture": {
+    "latency": {
+      "n": 3,
+      "mean_s": 0.063,
+      "min_s": 0.041,
+      "max_s": 0.083,
+      "samples_s": [
+        0.041,
+        0.083,
+        0.064
+      ]
+    },
+    "frames": 1
+  },
+  "gate": {
+    "window_s": 10.094,
+    "gate_elapsed_s": 10.176,
+    "frames_checked": 47,
+    "checks_per_s": 4.619,
+    "passed": 0,
+    "blocked": 47,
+    "triggered": 0,
+    "uploads": 0,
+    "route_hits": {
+      "motion": 0,
+      "model": 14,
+      "sound": 0,
+      "imu": 0
+    },
+    "upload_url_configured": false,
+    "last": {
+      "trigger": false,
+      "score": 0.2745,
+      "threshold": 0.6,
+      "votes": 1,
+      "motion": 0.0026,
+      "model": 0.634,
+      "sound": false,
+      "imu": false,
+      "reasons": [
+        "model"
+      ],
+      "in_cooldown": false
+    }
+  },
+  "vision": {
+    "latency": {
+      "n": 3,
+      "mean_s": 1.128,
+      "min_s": 0.918,
+      "max_s": 1.47,
+      "samples_s": [
+        1.47,
+        0.995,
+        0.918
+      ]
+    },
+    "model": "MiniCPM-V-4.7-1B",
+    "runs": [
+      {
+        "conclusion": "画面中无明确异常，物品摆放自然。",
+        "abnormal": false,
+        "inconclusive": false,
+        "confidence": 0.8,
+        "evidence_bbox_count": 3,
+        "has_bbox": true,
+        "recheck": null,
+        "backend": "llm",
+        "elapsed_s": 1.47
+      },
+      {
+        "conclusion": "画面中无明确异常，物品摆放自然。",
+        "abnormal": false,
+        "inconclusive": false,
+        "confidence": 0.8,
+        "evidence_bbox_count": 3,
+        "has_bbox": true,
+        "recheck": null,
+        "backend": "llm",
+        "elapsed_s": 0.995
+      },
+      {
+        "conclusion": "画面中无明确异常，物品摆放自然。",
+        "abnormal": false,
+        "inconclusive": false,
+        "confidence": 0.8,
+        "evidence_bbox_count": 3,
+        "has_bbox": true,
+        "recheck": null,
+        "backend": "llm",
+        "elapsed_s": 0.918
+      }
+    ],
+    "bbox_hits": 3,
+    "recheck_hits": 0,
+    "recheck_triggered": 0
+  },
+  "notes": [
+    "capture 含板端取帧与关键帧下载到 PC 的耗时；vision 为真实模型 vision.judge 调用（可能触发四角裁剪复核）。",
+    "gate 为 /gate/stats 窗口采样折算的检查速率，受 config.json 的 interval_s 与门控计算耗时共同决定。",
+    "未测模型规划、屏幕显示与播报耗时；不把计划书目标值当实测，也不把本报告折算成完整告警端到端延迟。"
+  ],
+  "capture_plus_vision_s": 1.191,
+  "finished_at": "2026-12-25T01:13:49"
+}

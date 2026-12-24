@@ -20,7 +20,7 @@
 | B 药盒 OCR 防误服（新增核心） | 先拿错药盒（维生素C）对准镜头：红屏「拿错药盒 请勿服用」+ 语音拦阻；再换对药盒（布洛芬）：绿屏「核对通过」+ 左半「已服药」/右半「稍后提醒」，点左半或轻敲板子确认后写日志 | 板载摄像头取帧 → MiniCPM-OCR 1.0 识别药名/规格/用法（Markdown 标题兜底）→ 规则核验 → 板端红/绿主题卡 → VoxCPM2 动态播报 → 触摸/IMU 确认 → SQLite | 实拍红/绿屏、扬声器播报、`med_logs` 与 `events`（含关键帧与脱敏 OCR 字段 JSON）、拿错/确认/超时三种结果 | **实板** |
 | C 定时吃药提醒 | 先展示一句话教成的 `daily_med_reminder` 技能；到点触发，板载屏幕显示「该吃药了」，扬声器播放提醒语音 | 本地 cron 技能：`screen.show` → `speaker.speak` → `notify.push`；播报可走 PC 代理 VoxCPM2 下发 WAV，未配 TTS 时用随仓库附带的 `med_reminder.wav` 离线兜底 | 技能 JSON（cron 08:00）、`runs` 日志、屏幕实拍、扬声器出声、`mode: prerecorded/voxcpm2_online` | **实板** |
 | D 纠错即学习 + 回放 | 对 A 的记录说一句纠正（例：「位置不对，在茶几上」）；展示事件前后值、技能 v1→v2 diff；回放旧帧红框 | 一句纠错改写记忆并留下 `corrections` 来源；关联技能校验后升版、旧版可回滚；回放上一次看到的帧与红框 | `events` 前后值、`corrections` 表、技能 diff、回放截图 | **PC 端展示，复用 A 的实板帧** |
-| E 八场景总览（可选，30 秒） | 终端运行 `python -m sim.run_scenarios` 与 `python -m unittest discover -s tests`；展示报告与全绿结果 | Agent 规划、技能自演化、事件记忆、异常告警、纠错回放等完整流程的模拟器验收 | 验收 51/51、单测 263 项、`demo/report-*.md` | **模拟器，画面常驻「模拟演示」角标** |
+| E 八场景总览（可选，30 秒） | 终端运行 `python -m sim.run_scenarios` 与 `python -m unittest discover -s tests`；展示报告与全绿结果 | Agent 规划、技能自演化、事件记忆、异常告警、纠错回放等完整流程的模拟器验收 | 验收 51/51、单测 275 项、`demo/report-*.md` | **模拟器，画面常驻「模拟演示」角标** |
 | F 收尾（20 秒） | 架构图 + 仓库地址 + 快速开始命令 | 端侧先看、云端再想、技能越用越熟；如实说明当前已实板与未接部分 | 仓库 README、docs | 页面 |
 
 > 原则：实拍就标「实板实拍」，没接的东西就标「软件/模拟器验证」，不把舵机、底盘、实体灯剪进实机画面冒充。
@@ -42,7 +42,7 @@
 | 官方要求 | 初审证据 |
 | --- | --- |
 | 硬件参与且模型贡献明确 | 实板摄像头取帧 → 真实 MiniCPM-V 输出证据区域 → 板载屏幕画红框/结果卡；实板屏幕 + MiniCPM-OCR 1.0 识别药盒 → 规则核验 → 红/绿卡 + VoxCPM2 播报 + 触摸确认落库；实板屏幕 + 扬声器完成播报。每一步由模型/技能输出决定，不是展示预装 App |
-| 场景具体且结果可验证 | 找物：事件记录、关键帧、红框位置、重复执行一致；药盒防误服：拿错红屏拦阻、拿对绿屏确认写日志、超时/稍后不记已服药；提醒：技能 cron、屏幕、播报与日志；学习/回放：纠错来源、技能 diff、回放帧；再加模拟器 51 项验收 + 263 项单测 |
+| 场景具体且结果可验证 | 找物：事件记录、关键帧、红框位置、重复执行一致；药盒防误服：拿错红屏拦阻、拿对绿屏确认写日志、超时/稍后不记已服药；提醒：技能 cron、屏幕、播报与日志；学习/回放：纠错来源、技能 diff、回放帧；再加模拟器 51 项验收 + 275 项单测 |
 | 过程可查、材料可复现 | README 快速开始真跑过；配置样例、数据卡、模型卡、场景文档、原始录像与运行日志留档；仓库公开、无密钥 |
 | 红线：仅 API 连通不算 | 视频核心镜头是「模型判断 → 屏幕/扬声器实际动作 → 事件落库」，API 只是中间一环 |
 
@@ -75,6 +75,7 @@ python -m agent.cli doctor
 curl http://10.102.168.1:8080/health
 curl http://10.102.168.1:8080/gate/stats   # 门控诚实统计（已检查/通过/触发/分路命中/最后判定）
 python -m agent.gate_eval --endpoint http://10.102.168.1:8080 --seconds 30 --report .tmp/gate_eval/report.json  # 门控 vs 全量上云采样
+python -m agent.latency_eval --endpoint http://<板IP>:8080 --config config.json --vision --captures 3 --vision-repeats 3 --gate-seconds 10 --report .tmp/latency_eval/report.json  # 实板+真实视觉分段耗时
 
 # 实板提醒彩排
 python -m agent.cli teach "每天早上 8 点提醒我吃药" --confirm --no-llm
@@ -92,7 +93,7 @@ python -m agent.med_eval --manifest .tmp/med_eval/manifest.json --report .tmp/me
 
 > 批量评测工具 `agent/med_eval.py` 已用合成标签真实调用验证：基线 2 盒 × 2 次 4/4 正确；多条件 2 盒 × 正常光/微暗光/轻微倾斜 × 2 次 12/12 正确、平均 2.42s/次（单次 0.92–10.65s）；真实药盒多光照/倾斜的清单待现场实拍补测。
 >
-> 药盒段 2026-12-25 已用真实 MiniCPM-OCR 1.0、VoxCPM2、板端屏幕/触摸/IMU 闭环验证：拿错（维生素C）红屏 + 语音拦阻并写 `med_mismatch`；拿对（布洛芬）绿屏 + 语音，左半「已服药」触摸 `(126,442)` 确认并写 `med`；8 秒超时写 `med_unconfirmed` 且不记已服药；真实摄像头无药盒时 OCR 返回 `![image]()`，已按 fail-safe 判 `uncertain` 红屏拦阻。右键「稍后提醒」与 IMU 轻敲目前由单测/假设备覆盖，彩排时补一次现场手势确认。**当前板端 `audio_volume=0` 静音开发（日志 `muted:true`），彩排/实拍前把 `/root/xiaoman/config.json` 的 `audio_volume` 改回 50 并重启 harness。** 找物 `board_demo` 现在会续用已纠错的最新版技能（不回退到 v1），执行后写回自评；若首次执行自评未达成功且触发升版，会自动加载新版技能再重试一次（默认 `--max-retries 1`，`--max-retries 0` 关闭；最终执行与自评都为 `success` 才返回 0），纠错后重跑可看到技能版本与事件实体沿用新目标。 `GET http://<板IP>:8080/gate/stats` 可查端侧门控诚实统计（已检查/通过/触发/分路命中/最后判定），演示「端侧先看」时可直接投屏；`agent.gate_eval` 可把窗口内检查帧数与事件包折算成全量上云对比（实板静止 30.2s：139 帧 / 0 事件包；累计 5048 帧 / 4 事件包，报告 `demo/gate-eval-20261225-*.json`）。
+> 药盒段 2026-12-25 已用真实 MiniCPM-OCR 1.0、VoxCPM2、板端屏幕/触摸/IMU 闭环验证：拿错（维生素C）红屏 + 语音拦阻并写 `med_mismatch`；拿对（布洛芬）绿屏 + 语音，左半「已服药」触摸 `(126,442)` 确认并写 `med`；8 秒超时写 `med_unconfirmed` 且不记已服药；真实摄像头无药盒时 OCR 返回 `![image]()`，已按 fail-safe 判 `uncertain` 红屏拦阻。右键「稍后提醒」与 IMU 轻敲目前由单测/假设备覆盖，彩排时补一次现场手势确认。**当前板端 `audio_volume=0` 静音开发（日志 `muted:true`），彩排/实拍前把 `/root/xiaoman/config.json` 的 `audio_volume` 改回 50 并重启 harness。** 找物 `board_demo` 现在会续用已纠错的最新版技能（不回退到 v1），执行后写回自评；若首次执行自评未达成功且触发升版，会自动加载新版技能再重试一次（默认 `--max-retries 1`，`--max-retries 0` 关闭；最终执行与自评都为 `success` 才返回 0），纠错后重跑可看到技能版本与事件实体沿用新目标。 `GET http://<板IP>:8080/gate/stats` 可查端侧门控诚实统计（已检查/通过/触发/分路命中/最后判定），演示「端侧先看」时可直接投屏；`agent.gate_eval` 可把窗口内检查帧数与事件包折算成全量上云对比（实板静止 30.2s：139 帧 / 0 事件包；累计 5048 帧 / 4 事件包，报告 `demo/gate-eval-20261225-*.json`）。`agent.latency_eval` 实板分段实测：`/health` 0.019s、取帧含下载 0.063s、门控 4.62 帧/秒、真实 `MiniCPM-V-4.7-1B` 复核均值 1.128s（3 次 0.918–1.470s），取帧+复核 1.191s（不含规划/屏幕/播报；报告 `demo/latency-eval-20261225.json`）。
 
 > 找物彩排默认只做「取帧 → 视觉结论 → 屏幕红框结果卡 → 事件入库」，不把动态播报放进技能，避免板端未配 `tts_url` 时整条流程降级；播报由吃药提醒的离线语音承担。若之后配好了与 `prerecorded_tts` 匹配的固定短语，可再加 `--speak-text "……"`。
 
