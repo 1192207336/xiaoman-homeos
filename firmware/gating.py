@@ -44,6 +44,13 @@ class Gate:
         self.false_alarms = 0
         self.triggered = 0
         self.uploads = 0
+        self.frames_checked = 0
+        self.passed = 0
+        self.motion_hits = 0
+        self.model_hits = 0
+        self.sound_hits = 0
+        self.imu_hits = 0
+        self.last = {}
 
     def set_threshold(self, value):
         self.score_threshold = max(0.0, min(1.0, float(value)))
@@ -62,6 +69,7 @@ class Gate:
         return self.score_threshold
 
     def update(self, small_gray, model_conf=0.0, sound_event=False, imu_event=False, now_s=0.0):
+        self.frames_checked += 1
         motion = frame_diff(self.prev, small_gray)
         self.prev = small_gray
 
@@ -79,17 +87,22 @@ class Gate:
         event_hit = bool(sound_event or imu_event)
         if motion_hit:
             reasons.append("motion")
+            self.motion_hits += 1
         if model_hit:
             reasons.append("model")
+            self.model_hits += 1
         if sound_event:
             reasons.append("sound")
+            self.sound_hits += 1
         if imu_event:
             reasons.append("imu")
+            self.imu_hits += 1
 
         votes = int(motion_hit) + int(model_hit) + int(event_hit)
         ready = votes >= self.cfg["min_votes"] or score >= self.score_threshold
         if ready:
             self.hits += 1
+            self.passed += 1
         else:
             self.hits = 0
 
@@ -101,7 +114,7 @@ class Gate:
             self.triggered += 1
             self.uploads += 1
 
-        return {
+        decision = {
             "trigger": trigger,
             "score": round(score, 4),
             "threshold": round(self.score_threshold, 4),
@@ -113,12 +126,24 @@ class Gate:
             "reasons": reasons,
             "in_cooldown": in_cooldown,
         }
+        self.last = decision
+        return decision
 
     def stats(self):
         return {
+            "frames_checked": self.frames_checked,
+            "passed": self.passed,
+            "blocked": self.frames_checked - self.passed,
             "triggered": self.triggered,
             "uploads": self.uploads,
             "false_alarms": self.false_alarms,
             "threshold": round(self.score_threshold, 4),
             "base_threshold": round(self.base_threshold, 4),
+            "route_hits": {
+                "motion": self.motion_hits,
+                "model": self.model_hits,
+                "sound": self.sound_hits,
+                "imu": self.imu_hits,
+            },
+            "last": self.last,
         }

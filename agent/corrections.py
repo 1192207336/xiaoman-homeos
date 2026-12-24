@@ -126,6 +126,7 @@ def _patch_skill(skill_store: SkillStore, skill_id: str, old_entity: str, new_en
         if (candidate.description != base.description
                 or candidate.steps != base.steps):
             changed.append("标签「%s」→「%s」" % (old_entity, new_entity))
+            candidate.stats["entity"] = new_entity
 
     if old_room and new_room and old_room != new_room:
         room_changed = False

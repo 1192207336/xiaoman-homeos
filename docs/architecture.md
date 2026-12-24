@@ -76,7 +76,7 @@
 
 - 解析纠正后的实体与房间（支持「是 B 不是 A」「不对，那是我的 X」「应该叫 X」等口语），改写命中的事件并同步实体索引、向量与摘要；之后 `qa.py` 问答直接命中新标签/新房间。
 - 每次改写写入 `corrections` 表：事件编号、字段、原值、新值、用户原话、时间、关联技能编号；按房间删除记忆时随外键级联清理。
-- 若该事件来自某个技能，替换技能描述与步骤参数里的旧标签、把拍摄机位改到新房间，经 `validate_skill` 校验后版本 +1，保留 diff 与 `stats.corrections`，旧版仍可 `rollback`。
+- 若该事件来自某个技能，替换技能描述与步骤参数里的旧标签、把拍摄机位改到新房间，经 `validate_skill` 校验后版本 +1，保留 diff 与 `stats.corrections`，并把纠正后的实体记入 `stats.entity`；旧版仍可 `rollback`。`board_demo` 等实板脚本会续用最新版技能，纠错后下一轮不回退旧目标。
 - 最近 5 条纠正会注入规划器系统提示的 `【用户纠正】` 段，后续任务不会重犯同类误认。
 
 ## 事件记忆库
@@ -104,7 +104,7 @@
 - `firmware/ptz.py`：软限位、50Hz 脉宽（500–2500µs）、梯形速度规划；`apply()` 需要的 PWM 写入由 HAL 提供。
 - `firmware/chassis.py`：TB6612FNG 差速底盘驱动，方向/速度/时长硬限幅，红外避障轮询，任何退出路径都断电停车；`firmware/hal.py` 的 `MaixHAL._chassis_driver()` 负责按 `config.json` 的 `chassis` 段懒初始化 GPIO/PWM/红外，并在 PWM 通道与云台舵机冲突时报错。
 - `firmware/hal.py`：硬件抽象层。`StubHAL` 用于 PC 联调；`MaixHAL` 按 MaixPy v4 文档写，2026-12-21 首轮实板核对通过（摄像头、屏幕、PWM、音频通路、IMU、预装 YOLO），云台舵机与底盘电机尚未装板实测。
-- `firmware/harness_server.py`：把 HAL 暴露成 `POST /tool/*`（含 `/tool/chassis/move`）与 `GET /frames/*`，与 `agent/tools/backends.py` 的 `DeviceBackend._ROUTES` 一一对应；Bearer token 鉴权；`HALNotReady` 映射为 501。
+- `firmware/harness_server.py`：把 HAL 暴露成 `POST /tool/*`（含 `/tool/chassis/move`）与 `GET /frames/*`，与 `agent/tools/backends.py` 的 `DeviceBackend._ROUTES` 一一对应；Bearer token 鉴权；`HALNotReady` 映射为 501。`--with-gate` 启动同进程门控循环后，`GET /gate/stats` 返回诚实计数：`frames_checked` / `passed` / `blocked` / `triggered` / `uploads`（触发事件包数，不等同上传帧数）/ `route_hits` / `last` / `upload_url_configured` / `running` / `elapsed_s`；未启动门控时 `enabled=false` 且计数为 0。
 
 `DeviceBackend` 拿到帧 URL 后会下载到本地 `data/frames/`，视觉模型只认本地文件。
 

@@ -19,8 +19,8 @@
 | 端侧门控与云台逻辑 | ✅ | `firmware/gating.py` `firmware/ptz.py`（有单测） |
 | 板端工具服务与契约 | ✅ | `firmware/hal.py` `firmware/harness_server.py` `tests/test_device_contract.py`（含 `lamp/set` 路由） |
 | 联动灯光（第五场景） | 🟡 | `lamp.set` 工具 + 条件校验 + 模拟器回路已通；**真实灯控网关待接**（米家 / Home Assistant / 红外） |
-| 板端语音 / IMU / 预装检测 / GPIO 接线 | ✅ | `MaixHAL` 2026-12-21 实板核对：IMU（LSM6DSOW，m/s² 已归一到 g）、音频共用单 Recorder、YOLO11/YOLOv5 可加载、PWM B2/B3、中文字体、屏幕（需先停 `launcher`）；`tests/test_maix_hal.py` 40 项；TTS/ASR 端点与 `gpio_pins` 待填 |
-| 独立单测套件 | ✅ | `python -m unittest discover -s tests`（227 项） |
+| 板端语音 / IMU / 预装检测 / GPIO 接线 | ✅ | `MaixHAL` 2026-12-21 实板核对：IMU（LSM6DSOW，m/s² 已归一到 g）、音频共用单 Recorder、YOLO11/YOLOv5 可加载、PWM B2/B3、中文字体、屏幕（需先停 `launcher`）；`tests/test_maix_hal.py` 41 项；TTS/ASR 端点与 `gpio_pins` 待填 |
+| 独立单测套件 | ✅ | `python -m unittest discover -s tests`（230 项） |
 | 采集 800 张并定标注规范 | 🟡 | 采集与标注规范 v1 已定（`train/README.md`：800+300、7 类标签、脱敏与指标）；数据待采（加分项） |
 | 接官方模型 API（MAP 平台，绑定设备领取额度） | ✅ | 2026-12-21 设备绑定完成（`/root/.config/modelbest/`），凭据拷到本机 `.tmp/modelbest/`（不入库）；Agent 新增 `agent/llm/map_sign.py` 设备 P-256 签名并接入 `OpenAICompatClient`；实测 `/v1/models` 10 个模型、`MiniCPM5-15B-A2.5B` 对话与 `tool_calls`、`MiniCPM-V-4.7-1B` 视觉复核、`MiniCPM-OCR-1.0` OCR 脱敏；配额与限流待确认 |
 | 初审材料与投稿作战包 | ✅ | `docs/submission.md`（可粘贴文案、三条硬验收自检表、投稿前清单）+ `docs/video-script.md`（4 分钟分镜） |
@@ -35,14 +35,14 @@
 | 双麦 / 扬声器 / 触摸屏 / 六轴 IMU 上板 | ✅ | 2026-12-25 实板核对：扬声器经 `speaker/play_wav` 播放 VoxCPM2 WAV 正常；触摸屏左半按钮 `(126,442)`、`source=touch`、`button=已服药` 实测确认，空闲 1s 正常超时无残留；IMU 按 9.80665 归一；右键「稍后提醒」与 IMU 轻敲有单测/假设备覆盖，现场手势待补拍确认；未配 `tts_url` 时吃药提醒仍可用预录语音兜底 |
 | PC 代理 VoxCPM2 → 板端播报 | ✅ | 2026-12-25 实板验证：`/v1/audio/speech` SSE 音频块聚合、修流式 WAV `0xFFFFFFFF` 头、`speaker/play_wav` 播报；失败退回预录/板端 TTS；`agent/cli.py`、`agent/llm/openai_compat.py`、`tests/test_map_sign.py` |
 | 药盒 OCR 防误服闭环 | ✅ | 2026-12-25 实板验证：真实 `MiniCPM-OCR-1.0`（兼容纯文本键值行与 Markdown 标题）→ 规则核验（fail-safe，药名/剂量；`![image]()` 等占位符按空字段走 `uncertain`）→ 板端红/绿主题卡 + 大字按钮 → VoxCPM2 动态语音 → 触摸左半「已服药」确认/超时未确认 → SQLite `med_logs`/`events`（OCR 字段脱敏）；拿错红屏拦阻、`confirm_source=touch` `(126,442)`、8s 超时 `med_unconfirmed` 均已实板核对；右键与 IMU 轻敲有单测/假设备覆盖，现场手势待补拍确认；`agent/med.py`、`agent/med_demo.py`、`tests/test_med.py` 14 项；**开发期板端 `audio_volume=0` 静音（返回 `muted:true`），彩排前改回 50** |
-| 接板上预装 Pose/YOLO 作门控第三路 | 🟡 | `config.json` 已填 `/root/models/yolo11n.mud`（`detect_backend: yolo11`），实板加载与 `detect()` 已跑通（镜头挡住时 0 检出）；镜头取下后核对实际检出 |
+| 接板上预装 Pose/YOLO 作门控第三路 | 🟡 | `config.json` 已填 `/root/models/yolo11n.mud`（`detect_backend: yolo11`），实板加载与 `detect()` 已跑通（镜头挡住时 0 检出）；镜头取下后核对实际检出。**门控诚实统计**已加：`GET /gate/stats` 返回 `frames_checked/passed/blocked/triggered/uploads/route_hits/last` 与 `upload_url_configured`，未启动门控时 `enabled=false` 不伪造；2026-12-25 实板静止桌面 3.2s 检查 15 帧、`passed=0`、`triggered=0`，`route_hits.model=7` 仅单路命中被挡下 |
 | 定时吃药提醒（本地闭环） | ✅ | 「每天早上 8 点提醒我吃药」→ `daily_med_reminder`（cron 08:00，屏幕+播报+通知，不依赖相机/云台/云端）；2026-12-25 实板播报已验证（PC 代理 VoxCPM2 与预录兜底），手机推送通道待补测 |
 | 灯光网关对接（`lamp_gateway`） | ⬜ | 通道待定（米家 / Home Assistant / 红外）；未配时板端报 501，Agent 侧降级为人工确认 |
 | 把工具注册进官方 CPM Harness | ⏳ | 官方预装 Agent Runtime 支持扩展工具与 Skill；接口待查《松果 CAM 使用手册》 |
 | 端侧模型部署 v1 | ⬜ | 加分项；部署后填 `detect_model`，门控从两路投票升到三路 |
 | 场景 1、4 上板跑通 | 🟡 | 初审实板主线改为固定机位找物 + 定时吃药提醒；切换：`XIAOMAN_DEVICE_BACKEND=device XIAOMAN_DEVICE_ENDPOINT=http://<板IP>:8080`；12-25 彩排、12-26 实拍（见 `docs/initial-review-plan.md`） |
 | 端侧事件包 → Agent 的接收端 | ✅ | `agent/ingest.py`（`POST /ingest`）+ `tests/test_ingest.py`；板上把 `upload_url` 指到 `http://<PC>:8090/ingest` |
-| 纠错即学习 + 空间记忆回放 | ✅ | `agent/corrections.py` `agent/replay.py` + `memory.replay` 工具 + CLI `correct`/`replay`；纠错改写事件并留 `corrections` 来源、关联技能校验升版可回滚；回放旧帧红框、位置变化与超 24h 过期提醒；`tests/test_corrections_replay.py` 16 项 + 模拟器场景 6（7 项验收） |
+| 纠错即学习 + 空间记忆回放 | ✅ | `agent/corrections.py` `agent/replay.py` + `memory.replay` 工具 + CLI `correct`/`replay`；纠错改写事件并留 `corrections` 来源、关联技能校验升版可回滚；回放旧帧红框、位置变化与超 24h 过期提醒；2026-12-25 补：纠正后的实体记入 `stats.entity`，`board_demo` 续用已学最新版并写回自评（纠错后下一轮不回退 v1）；`tests/test_corrections_replay.py` 17 项 + 模拟器场景 6（7 项验收） |
 | 板端语音与 PMOD IO | 🟡 | 音频录放通路已实板核对（单 Recorder 约束、Player 播 WAV 正常）；`tts_url`/`asr_url` 端点与 `gpio_pins` 丝印映射待填；未配时 harness 回 501，Agent 侧已按失败降级处理 |
 | 12-23 前提交含硬件演示的初审版 | 🟡 | 自设节点，非官方截止；**12-24 改为低硬件初审版**（固定机位实板 + 本地提醒，不接线），目标 12-30 提交，见 [docs/initial-review-plan.md](initial-review-plan.md) |
 

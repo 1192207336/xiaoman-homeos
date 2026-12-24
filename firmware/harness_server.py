@@ -21,6 +21,7 @@
 另有：
   GET  /frames/<文件名>      取关键帧（Agent 下载到本地再交给视觉模型）
   GET  /health               设备自检
+  GET  /gate/stats           端侧门控统计（检查帧数/通过/触发/分路命中/最后判定）
 
 鉴权：Authorization: Bearer <token>，token 为空则不校验。
 响应：{"ok": true, ...} 或 {"ok": false, "error": "..."}。
@@ -148,17 +149,33 @@ ROUTES = {
 
 
 class Harness:
-    def __init__(self, hal, token="", host="0.0.0.0", port=8080):
+    def __init__(self, hal, token="", host="0.0.0.0", port=8080, gate_state=None):
         self.hal = hal
         self.token = token
         self.host = host
         self.port = port
+        self.gate_state = gate_state if gate_state is not None else getattr(hal, "gate_state", None)
+
+    def _gate_stats(self):
+        state = self.gate_state
+        if state is None:
+            state = getattr(self.hal, "gate_state", None)
+        if not state:
+            return {"ok": True, "enabled": False, "running": False,
+                    "frames_checked": 0, "passed": 0, "blocked": 0,
+                    "triggered": 0, "uploads": 0, "false_alarms": 0,
+                    "note": "门控未启动（启动 harness 时加 --with-gate）"}
+        out = {"ok": True, "enabled": True}
+        out.update(dict(state))
+        return out
 
     # ---- 路由 ----
     def dispatch(self, method, path, headers, body):
         if method == "GET" and path == "/health":
             return 200, {"ok": True, "hal": type(self.hal).__name__,
                          "preset": getattr(self.hal, "preset", "")}
+        if method == "GET" and path == "/gate/stats":
+            return 200, self._gate_stats()
         if method == "GET" and path.startswith("/frames/"):
             return self._serve_frame(path[len("/frames/"):])
         if method != "POST" or not path.startswith("/tool/"):
@@ -270,20 +287,23 @@ def build_hal(cfg, stub, port):
     return MaixHAL(cfg)
 
 
-def start_gate(hal, cfg):
+def start_gate(hal, cfg, gate_state=None):
     """在后台线程里跑端侧门控循环，与 HTTP 工具服务共用同一个 HAL。"""
     try:
         from .main import run as gate_run
     except ImportError:  # 板上平铺上传时没有包结构
         from main import run as gate_run
 
+    state = gate_state if gate_state is not None else {}
+    hal.gate_state = state
     stop_event = threading.Event()
 
     def log(msg):
         print("[gate] %s" % msg, flush=True)
 
     thread = threading.Thread(target=gate_run, args=(hal, cfg),
-                              kwargs={"log": log, "stop_event": stop_event},
+                              kwargs={"log": log, "stop_event": stop_event,
+                                      "stats_sink": state},
                               name="edge-gate", daemon=True)
     thread.start()
     return thread, stop_event
@@ -304,11 +324,14 @@ def main(argv=None):
         with open(args.config, encoding="utf-8") as fh:
             cfg = json.load(fh)
     hal = build_hal(cfg, args.stub, args.port)
+    gate_state = None
     if args.with_gate:
-        start_gate(hal, cfg)
+        gate_state = {}
+        start_gate(hal, cfg, gate_state)
         print("gate: 门控循环已在后台线程启动")
     print("harness: %s on %s:%d" % (type(hal).__name__, args.host, args.port), flush=True)
-    Harness(hal, token=cfg.get("token", ""), host=args.host, port=args.port).serve_forever()
+    Harness(hal, token=cfg.get("token", ""), host=args.host, port=args.port,
+            gate_state=gate_state).serve_forever()
     return 0
 
 

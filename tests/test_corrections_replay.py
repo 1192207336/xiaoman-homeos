@@ -4,6 +4,7 @@
 """
 from __future__ import annotations
 
+import argparse
 import shutil
 import sys
 import tempfile
@@ -140,6 +141,7 @@ class CorrectionLearningTest(CorrectorBase):
         v2 = self.store.load(skill.skill_id)
         self.assertIn("剃须刀", v2.description)
         self.assertNotIn("手表充电器", v2.description)
+        self.assertEqual(v2.stats.get("entity"), "剃须刀")
         judge = next(s for s in v2.steps if s["tool"] == "vision.judge")
         self.assertIn("剃须刀", judge["args"]["question"])
         self.assertNotIn("手表充电器", judge["args"]["question"])
@@ -170,6 +172,32 @@ class CorrectionLearningTest(CorrectorBase):
         self.assertEqual(capture["args"]["preset"], "table")
         judge = next(s for s in v2.steps if s["tool"] == "vision.judge")
         self.assertIn("手表充电器", judge["args"]["question"])
+
+    def test_board_demo_resumes_latest_learned_skill(self):
+        from agent.board_demo import build_skill, prepare_skill
+
+        args = argparse.Namespace(
+            goal="帮我找我的手表充电器", question="画面里有没有手表充电器？在什么位置？",
+            title="找物结果：手表充电器", preset="home", burst=3, speak_text="")
+        skill, created = prepare_skill(
+            self.store, build_skill(args), self.registry,
+            self.cfg.safety.max_steps, self.cfg.safety.quiet_hours, entity="手表充电器")
+        self.assertTrue(created)
+        self.assertEqual(skill.version, 1)
+        self.assertEqual(skill.stats.get("entity"), "手表充电器")
+
+        v2 = skill.bumped()
+        v2.description = "帮我找我的剃须刀"
+        v2.stats["entity"] = "剃须刀"
+        self.store.save(v2)
+
+        again, created_again = prepare_skill(
+            self.store, build_skill(args), self.registry,
+            self.cfg.safety.max_steps, self.cfg.safety.quiet_hours, entity="手表充电器")
+        self.assertFalse(created_again)
+        self.assertEqual(again.version, 2)
+        self.assertEqual(again.description, "帮我找我的剃须刀")
+        self.assertEqual(again.stats.get("entity"), "剃须刀")
 
     def test_same_value_is_not_applied_again(self):
         _, event_id = self.run_charger_skill()

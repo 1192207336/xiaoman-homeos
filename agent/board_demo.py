@@ -9,11 +9,13 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from datetime import datetime
 from pathlib import Path
 
 from .cli import Runtime
 from .config import Config
 from .console import utf8_stdio
+from .review import apply_run
 from .skills import Skill, validate_skill
 
 
@@ -37,6 +39,20 @@ def build_skill(args: argparse.Namespace) -> Skill:
         fallback=["retry_once", "notify_human"],
         source_text=args.goal,
     )
+
+
+def prepare_skill(store, skill: Skill, registry, max_steps: int = 8,
+                  quiet_hours: str = "", entity: str = ""):
+    """已学会最新版就续用（纠错升版后不回退），否则校验并登记 v1。"""
+    if store.versions(skill.skill_id):
+        return store.load(skill.skill_id), False
+    if entity:
+        skill.stats["entity"] = entity
+    problems = validate_skill(skill, registry, max_steps, quiet_hours)
+    if problems:
+        raise ValueError("技能校验未通过：%s" % "；".join(problems))
+    store.save(skill)
+    return skill, True
 
 
 def main(argv=None) -> int:
@@ -69,21 +85,36 @@ def main(argv=None) -> int:
 
     rt = Runtime(cfg)
     try:
-        skill = build_skill(args)
-        problems = validate_skill(skill, rt.registry, cfg.safety.max_steps, cfg.safety.quiet_hours)
-        if problems:
-            print("技能校验未通过：%s" % "；".join(problems), file=sys.stderr)
+        built = build_skill(args)
+        try:
+            skill, created = prepare_skill(
+                rt.store, built, rt.registry, cfg.safety.max_steps,
+                cfg.safety.quiet_hours, entity=args.entity)
+        except ValueError as e:
+            print(str(e), file=sys.stderr)
             return 2
-        if not rt.store.versions(skill.skill_id):
-            rt.store.save(skill)
+        if created:
             print("技能已入库：%s v%d" % (skill.skill_id, skill.version))
+        else:
+            print("续用已学技能：%s v%d（不回退到初始版本）"
+                  % (skill.skill_id, skill.version))
+
         record = rt.planner.run_skill(skill)
-        if args.entity and record.events:
+        iteration = apply_run(skill, record, rt.store, rt.registry, now=datetime.now())
+        entity = str(skill.stats.get("entity") or built.stats.get("entity") or args.entity)
+        if entity and record.events:
             for eid in record.events:
                 ev = rt.memory.get_event(int(eid))
                 if ev is not None and not ev.entity:
-                    rt.memory.update_event(int(eid), entity=args.entity)
+                    rt.memory.update_event(int(eid), entity=entity)
         print("状态：%s" % record.status)
+        print("自评：%s（%s）" % (iteration["eval"]["status"], iteration["eval"]["reason"]))
+        if iteration.get("upgraded"):
+            print("技能升版：v%d → v%d（%s）"
+                  % (skill.version, iteration["version"],
+                     iteration.get("patch_notes", "")))
+        else:
+            print("技能版本：v%d（未升版）" % iteration["version"])
         if record.final_text:
             print("结论：%s" % record.final_text)
         for step in record.steps:
@@ -100,7 +131,10 @@ def main(argv=None) -> int:
         if record.failure_reason:
             print("失败原因：%s" % record.failure_reason)
         print("日志：%s" % record.log_path)
-        print(json.dumps({"status": record.status, "events": record.events}, ensure_ascii=False))
+        print(json.dumps({"status": record.status, "events": record.events,
+                          "skill_version": iteration["version"],
+                          "upgraded": bool(iteration.get("upgraded"))},
+                         ensure_ascii=False))
         return 0 if record.status == "success" else 1
     finally:
         rt.close()

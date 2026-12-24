@@ -33,7 +33,7 @@ def _post(url, package, token=""):
         return resp.read()
 
 
-def run(hal, cfg, seconds=None, log=print, stop_event=None):
+def run(hal, cfg, seconds=None, log=print, stop_event=None, stats_sink=None):
     """跑门控循环；seconds=None 表示一直跑（stop_event 置位也可停）。返回门控统计。"""
     gate = Gate(cfg.get("gate"))
     spool_dir = cfg.get("spool_dir", "spool")
@@ -45,32 +45,50 @@ def run(hal, cfg, seconds=None, log=print, stop_event=None):
     token = cfg.get("token", "")
 
     started = time.time()
-    while seconds is None or time.time() - started < seconds:
-        if stop_event is not None and stop_event.is_set():
-            break
-        small, img = hal.small_gray()
-        result = gate.update(small, model_conf=hal.detect(img),
-                             sound_event=hal.sound_event(), imu_event=hal.imu_event(),
-                             now_s=time.time() - started)
-        if result["trigger"]:
-            capture = hal.camera_capture(None, burst)
-            frames = capture.get("frames") or []
-            package = {
-                "ts": frames[0]["ts"] if frames else "",
-                "preset": capture.get("preset", ""),
-                "gate": result,
-                "frames": frames,
-            }
-            with open(spool, "a", encoding="utf-8") as fh:
-                fh.write(json.dumps(package, ensure_ascii=False) + "\n")
-            log("触发上传：%s %d 帧 score=%.2f reasons=%s"
-                % (package["preset"], len(frames), result["score"], result["reasons"]))
-            if upload_url:
-                try:
-                    _post(upload_url, package, token)
-                except (urllib.error.URLError, OSError) as e:
-                    log("上传失败（事件包已留在 %s）：%s" % (spool, e))
-        time.sleep(interval)
+
+    def publish(running):
+        if stats_sink is None:
+            return
+        stats_sink.update(gate.stats())
+        stats_sink.update({
+            "running": running,
+            "upload_url_configured": bool(upload_url),
+            "spool": spool,
+            "interval_s": interval,
+            "elapsed_s": round(time.time() - started, 3),
+        })
+
+    publish(True)
+    try:
+        while seconds is None or time.time() - started < seconds:
+            if stop_event is not None and stop_event.is_set():
+                break
+            small, img = hal.small_gray()
+            result = gate.update(small, model_conf=hal.detect(img),
+                                 sound_event=hal.sound_event(), imu_event=hal.imu_event(),
+                                 now_s=time.time() - started)
+            if result["trigger"]:
+                capture = hal.camera_capture(None, burst)
+                frames = capture.get("frames") or []
+                package = {
+                    "ts": frames[0]["ts"] if frames else "",
+                    "preset": capture.get("preset", ""),
+                    "gate": result,
+                    "frames": frames,
+                }
+                with open(spool, "a", encoding="utf-8") as fh:
+                    fh.write(json.dumps(package, ensure_ascii=False) + "\n")
+                log("触发上传：%s %d 帧 score=%.2f reasons=%s"
+                    % (package["preset"], len(frames), result["score"], result["reasons"]))
+                if upload_url:
+                    try:
+                        _post(upload_url, package, token)
+                    except (urllib.error.URLError, OSError) as e:
+                        log("上传失败（事件包已留在 %s）：%s" % (spool, e))
+            publish(True)
+            time.sleep(interval)
+    finally:
+        publish(False)
     return gate.stats()
 
 

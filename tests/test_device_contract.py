@@ -333,13 +333,53 @@ class EdgeLoopTest(unittest.TestCase):
         tmp = Path(tempfile.mkdtemp())
         try:
             hal = StubHAL(tmp / "frames", "http://127.0.0.1:9")
+            state = {}
             thread, stop = start_gate(hal, {"spool_dir": str(tmp / "spool"),
-                                            "interval_s": 0.01, "burst": 1})
+                                            "interval_s": 0.01, "burst": 1}, state)
             time.sleep(0.1)
             self.assertTrue(thread.is_alive())
+            self.assertTrue(state.get("running"))
+            self.assertGreaterEqual(state.get("frames_checked", 0), 1)
             stop.set()
             thread.join(timeout=2)
             self.assertFalse(thread.is_alive())
+            self.assertFalse(state.get("running"))
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_gate_stats_endpoint(self):
+        tmp = Path(tempfile.mkdtemp())
+        try:
+            hal = StubHAL(tmp / "frames", "http://127.0.0.1:9")
+            plain = Harness(hal)
+            status, payload = plain.dispatch("GET", "/gate/stats", {}, b"")
+            self.assertEqual(status, 200)
+            self.assertTrue(payload["ok"])
+            self.assertFalse(payload["enabled"])
+            self.assertFalse(payload["running"])
+
+            state = {}
+            thread, stop = start_gate(hal, {"spool_dir": str(tmp / "spool"),
+                                            "interval_s": 0.01, "burst": 1}, state)
+            harness = Harness(hal, gate_state=state)
+            deadline = time.time() + 2
+            payload = {}
+            while time.time() < deadline:
+                status, payload = harness.dispatch("GET", "/gate/stats", {}, b"")
+                if payload.get("enabled") and payload.get("frames_checked", 0) >= 1:
+                    break
+                time.sleep(0.02)
+            self.assertEqual(status, 200)
+            self.assertTrue(payload["enabled"])
+            self.assertTrue(payload["running"])
+            self.assertGreaterEqual(payload["frames_checked"], 1)
+            self.assertIn("route_hits", payload)
+            self.assertIn("last", payload)
+            stop.set()
+            thread.join(timeout=2)
+            status, payload = harness.dispatch("GET", "/gate/stats", {}, b"")
+            self.assertEqual(status, 200)
+            self.assertFalse(payload["running"])
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
 
