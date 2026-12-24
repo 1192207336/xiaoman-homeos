@@ -7,7 +7,7 @@
 | 规划与工具调用 | `MiniCPM5-15B-A2.5B` | `OpenAICompatClient`（+ MAP 设备签名）/ `ScriptedClient`（离线替身） | 2026-12-21 真实 API 对话与 `tool_calls` 解析已验证；离线替身只按脚本吐工具调用，**不模拟模型能力** |
 | 场景理解与异常复核 | `MiniCPM-V-4.7-1B`（可选 `MiniCPM-V-4.7-35B-A3B`） | `LLMCloud` / `SimCloud`（带像素校验） | 2026-12-21 真实调用返回 JSON 复核与 evidence；全图无有效框或 inconclusive 时自动裁四角放大 2 倍重问并把框映射回原图（实测找回贴左下角的剃须刀）；替身读世界状态并逐帧比对，真实模型的证据区域不做像素校验 |
 | 票据字段抽取 | `MiniCPM-OCR-1.0` | `LLMCloud` | 2026-12-21 真实调用返回纯文本键值行；2026-12-25 药盒探针实测常返回 Markdown 标题 + `字段：值` 行，`agent/cloud.py` 兼容 JSON、键值行与药盒标题兜底（标题映射为药名），入库前经 `agent/privacy.py` 脱敏 |
-| 语音交互 / 播报 | `VoxCPM2` / `MiniCPM-o-4.5-Realtime` | 未接 | 平台模型列表可见；板端 `tts_url` / `asr_url` 目前是 plain Bearer，设备级签名或可用 key 待接；Agent 侧按失败降级 |
+| 语音交互 / 播报 | `VoxCPM2` / `MiniCPM-o-4.5-Realtime` | `LLMCloud`（PC 代理）/ 板端预录兜底 | 2026-12-25 实板验证：`VoxCPM2` 经 PC 代理合成 WAV 并下发板端 `speaker/play_wav` 播放，失败退回预录/板端 TTS；板端原生 `tts_url` / `asr_url` 仍为 plain Bearer，`MiniCPM-o-4.5-Realtime` 与 ASR 未接 |
 | 端侧关键事件预筛 | 板上预装 YOLO11n（`/root/models/yolo11n.mud`，可选 `yolov5s.mud`） | `MaixHAL.detect` | 2026-12-21 实板加载与 `detect()` 跑通（镜头被保护膜挡住时 0 检出）；不够再自训 |
 | 记忆检索嵌入 | 待定（bge-small 之类） | `HashEmbedder`（本地字符 n-gram，384 维） | 够排先后，不是语义模型；换模型只需实现 `Embedder` |
 
@@ -36,7 +36,7 @@
 
 ## 指标现状
 
-**性能指标目前没有任何实测。** 计划书里的数字都是目标值：上传帧占比 <1%、告警延迟 <5s、单次云台转动 1.5s 内到位、每日云端调用上限 200。演示里出现的耗时（如「告警延迟 0.0xx s」）是模拟环境的墙钟时间，不能当设备性能引用。
+**告警延迟、云台到位时间等端到端性能目前没有实测。** 计划书里的数字都是目标值：上传帧占比 <1%、告警延迟 <5s、单次云台转动 1.5s 内到位、每日云端调用上限 200。演示里出现的耗时（如「告警延迟 0.0xx s」）是模拟环境的墙钟时间，不能当设备性能引用。端侧门控目前只有短窗实板采样：静止桌面 30.2s 检查 139 帧、0 事件包；累计快照 5048 帧 / 4 事件包（`agent/gate_eval.py`，`demo/gate-eval-20261225-*.json`），只说明本机静止场景的拦截，不等于全场景上传帧占比。
 
 2026-12-21 官方 API 真实调用记录（功能连通性，不是性能数字）：
 
@@ -45,6 +45,8 @@
 - `MiniCPM-V-4.7-1B` 对合成场景返回符合 JSON 契约的复核结果（含 4 项 evidence）；
 - `MiniCPM-OCR-1.0` 对合成票据返回纯文本键值行，经兜底解析与脱敏得到 `收件人：张*`、`电话：138****1234`、`房间：厨房`；
 - 2026-12-25 药盒标签探针（640×480 布洛芬/维生素C）：真实调用约 1.4–4.6s，解析出 `药名/规格/用法用量` 三字段；布洛芬命中规则 `match`，维生素C 判 `mismatch` 并被红屏 + 语音拦阻；
+- 2026-12-25 药盒 OCR 批量评测（`python -m agent.med_eval --manifest .tmp/med_eval/manifest.json --report .tmp/med_eval/report.json`，合成标签布洛芬/维生素C 各 2 次）：真实 `MiniCPM-OCR-1.0` 4/4 正确（`match` 2/2、`mismatch` 2/2），平均 3.81s/次，OCR 异常 0；
+- 2026-12-25 多条件批量评测（合成标签 2 盒 × 正常光/微暗光/轻微倾斜 × 2 次，共 12 次；清单 `manifest_conditions.json`）：12/12 正确（`match` 6/6、`mismatch` 6/6；三条件各 4/4），平均 2.42s/次，单次 0.92–10.65s，OCR 异常 0；真实药盒与真实拍摄条件待补测；
 - 以上全部通过 `OpenAICompatClient` 的设备签名通道（`agent/llm/map_sign.py`）完成。
 
 上板后要补的实测清单见 `docs/tasks.md` W2 与 `firmware/README.md`。

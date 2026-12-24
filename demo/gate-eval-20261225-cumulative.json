@@ -1,0 +1,70 @@
+{
+  "endpoint": "http://192.168.137.222:8080",
+  "mode": "cumulative",
+  "generated_at": "2026-12-25T00:53:00",
+  "finished_at": "2026-12-25T00:53:00",
+  "summary": {
+    "frames_checked": 5048,
+    "passed": 47,
+    "blocked": 5001,
+    "triggered": 4,
+    "uploads": 4,
+    "false_alarms": 0,
+    "route_hits": {
+      "motion": 2,
+      "model": 3820,
+      "sound": 68,
+      "imu": 0
+    },
+    "pass_rate": 0.0093,
+    "block_rate": 0.9907,
+    "event_rate": 0.0008,
+    "frames_per_event": 1262.0,
+    "full_cloud_calls": 5048,
+    "gate_event_packages": 4,
+    "frame_saving_rate": 0.9992,
+    "window_wall_s": 0.0,
+    "gate_elapsed_s": 1093.742,
+    "est_interval_s": 0.217,
+    "threshold": 0.6,
+    "base_threshold": 0.6,
+    "upload_url_configured": false,
+    "last": {
+      "trigger": false,
+      "score": 0.2485,
+      "threshold": 0.6,
+      "votes": 1,
+      "motion": 0.0026,
+      "model": 0.5683,
+      "sound": false,
+      "imu": false,
+      "reasons": [
+        "model"
+      ],
+      "in_cooldown": false
+    }
+  },
+  "before": {
+    "frames_checked": 0,
+    "passed": 0,
+    "blocked": 0,
+    "triggered": 0,
+    "uploads": 0,
+    "false_alarms": 0,
+    "elapsed_s": 0,
+    "running": true,
+    "enabled": true
+  },
+  "after": {
+    "frames_checked": 5048,
+    "passed": 47,
+    "blocked": 5001,
+    "triggered": 4,
+    "uploads": 4,
+    "false_alarms": 0,
+    "elapsed_s": 1093.742,
+    "running": true,
+    "enabled": true
+  },
+  "note": "全量上云口径为每检查一帧一次视觉调用；门控口径为触发事件包数（uploads，可能打包多帧）；未配置 upload_url 时事件包只写板端 spool。"
+}

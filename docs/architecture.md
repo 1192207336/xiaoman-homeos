@@ -70,6 +70,8 @@
 2. `propose_patch`：低置信 → 关键帧 burst +2 并加一步「重拍 + 复判」（复判沿用原检查项所在机位）；云台失败 → 补 `ptz_ready` 前置检查并加 `fixed_preset` 降级；缺证据 → 强制 `evidence: true` 并加 `notify_human`。
 3. 补丁通过校验后版本号 +1；**连续两次失败**则标记 `needs_human_confirm`，不再自动改。
 
+`agent/board_demo.py` 把一次实板找物彩排串成：执行 → 自评写入/升版 → 若未达成功且已升版，自动加载新版技能重试（默认最多 1 次，`--max-retries 0` 关闭；连续两次失败标记 `needs_human_confirm` 后停止）。每次尝试都保留运行日志与事件实体，命令结束按最终执行与自评是否都为 `success` 返回退出码；`tests/test_board_demo.py` 8 项覆盖升版重试、重试上限、失败停止与 CLI 输出。
+
 ### 纠错即学习
 
 `agent/corrections.py` 把用户的一句纠正（「不是手表充电器，是剃须刀，在茶几上」「位置不对，在茶几上」）落成可追溯修改：
@@ -106,6 +108,7 @@
 - `firmware/hal.py`：硬件抽象层。`StubHAL` 用于 PC 联调；`MaixHAL` 按 MaixPy v4 文档写，2026-12-21 首轮实板核对通过（摄像头、屏幕、PWM、音频通路、IMU、预装 YOLO），云台舵机与底盘电机尚未装板实测。
 - `firmware/harness_server.py`：把 HAL 暴露成 `POST /tool/*`（含 `/tool/chassis/move`）与 `GET /frames/*`，与 `agent/tools/backends.py` 的 `DeviceBackend._ROUTES` 一一对应；Bearer token 鉴权；`HALNotReady` 映射为 501。`--with-gate` 启动同进程门控循环后，`GET /gate/stats` 返回诚实计数：`frames_checked` / `passed` / `blocked` / `triggered` / `uploads`（触发事件包数，不等同上传帧数）/ `route_hits` / `last` / `upload_url_configured` / `running` / `elapsed_s`；未启动门控时 `enabled=false` 且计数为 0。
 
+- `agent/gate_eval.py`：采样 `GET /gate/stats` 前后快照，输出窗口内的检查帧数、`passed`/`blocked`、触发事件包、分路命中、`frames_per_event`、`frame_saving_rate` 与 `full_cloud_calls`；口径明确为「每检查一帧一次视觉调用 vs 触发事件包数（可能打包多帧）」，`upload_url` 未配置时提示事件包只写板端 spool。
 `DeviceBackend` 拿到帧 URL 后会下载到本地 `data/frames/`，视觉模型只认本地文件。
 
 ## 事件接收：端侧 → Agent
@@ -119,6 +122,12 @@
 - 每次接收追加一行到 `data/ingest.jsonl`（门控得分、帧 id、结论、通知 id、事件 id），复盘时能对上端侧触发与云端结论。
 
 单线程顺序处理（`HTTPServer`），事件库与技能库不需要并发保护。
+
+## 药盒防误服与批量评测
+
+- `agent/med.py`：OCR 字段归一、药名/剂量比对与 fail-safe 判定（药名缺失、过短或剂量未命中 → `uncertain`），并生成结果卡与播报话术。
+- `agent/med_demo.py`：实板闭环编排——取帧 → `MiniCPM-OCR-1.0` → 规则核验 → 板端红/绿主题卡 + VoxCPM2 播报 → 触摸/IMU/超时确认 → SQLite `med_logs`/`events`（字段脱敏）。
+- `agent/med_eval.py`：读评测清单 JSON（`cases` 支持 `repeat` 展开），逐次调用 OCR 与同一套规则核验，输出 `summary`（`total/ok/failed/accuracy/ocr_errors/mean_latency_s/by_expect_verdict/by_condition/by_box`）及逐次 `results`；`correct = verdict == expect_verdict and not ocr_error`，OCR 异常不冒充正确，识别字段经 `redact_fields` 脱敏后落盘。
 
 ## 后端可插拔
 
