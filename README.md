@@ -2,7 +2,7 @@
 
 OpenBMB「MiniCPM 火种计划 S2」智能硬件赛道参赛项目（[赛道规则](https://openbmb.cn/docs/community/minicpm-spark-program-hardware) · [松果 CAM 产品说明](https://openbmb.cn/docs/hardware/pineacam/introduction)）。把一块松果 CAM（三脚架固定机位，云台 PWM 接口已预留）变成能教、能记、能自己动手的家庭具身智能体：**端侧先看，云端再想，技能越用越熟。**
 
-**当前状态（2026-12-25）**：开发板 **2026-12-21 已到货**（签收次日起 14 个自然日，借用期至 2027-01-04；通过初审即可免费留板），已完成第一轮上板自检（清单与实测记录见 [firmware/README.md](firmware/README.md)）：USB 网口 SSH 可连，`harness_server --with-gate` 在板上跑通，摄像头/屏幕中文/PWM 通道/触摸设备/IMU/预装 YOLO/音频通路已实测；镜头保护膜已取下、摄像头画面正常，现场确认无云台舵机，场景 1–4 改固定机位演示；板子已通过 PC 热点连上外网（`/boot/wifi.*` 持久化）。**MAP 设备绑定已完成**，Agent 侧已接设备级 P-256 请求签名并实测官方模型列表、对话、工具调用、视觉复核与 OCR 脱敏（`MiniCPM5-15B-A2.5B` / `MiniCPM-V-4.7-1B` / `MiniCPM-OCR-1.0`）；板端语音端点与灯光网关还没填。已实板验证 **PC 代理 VoxCPM2 → 板端扬声器播报**（SSE 音频流修复 WAV 头后经 `speaker/play_wav` 播放，失败回退预录/板端 TTS；2026-12-25 宿舍开发期板端 `audio_volume=0` 静音，日志 `muted: true`，彩排/实拍前改回 50 并重启 harness）和 **药盒 OCR 防误服闭环**（取帧 → MiniCPM-OCR 提取药名/规格/用法 → 规则核验 → 红/绿结果卡 + 动态播报 → 触摸左半「已服药」或 IMU 轻敲确认 → 写入 SQLite `med_logs`/`events`；拿错药盒红屏拦阻，超时或「稍后提醒」不记为已服药）。不依赖开发板、不依赖 API key 就能跑通八个演示场景（验收 51/51）和 275 项单测；新增**定时吃药提醒**（一句话教成 cron 技能，到点屏幕显示、播报并推送，不依赖相机、云台和云端；板端未配 TTS 时可用随仓库预录的提醒语音 `firmware/assets/med_reminder.wav` 兜底，上板拷到 `/root/audio/` 即可）、**底盘小步移动与红外避障急停**（`chassis.move`，TB6612 + 双侧红外驱动已实现并有单测；配件已到货，初审不接线，作为软件/模拟器验证）、**纠错即学习**（一句纠正同步改写事件记忆、升版关联技能并留来源）和**空间记忆回放**（回放旧帧与红框、标出位置变化与过期提醒）。**初审走低硬件方案：不焊接、不接底盘/舵机/实体灯，只用板载摄像头/屏幕/扬声器 + PC，详见 [docs/initial-review-plan.md](docs/initial-review-plan.md)。** 投稿要交什么见 [docs/submission.md](docs/submission.md)，进度见 [docs/tasks.md](docs/tasks.md)。
+**当前状态（2026-12-25）**：开发板 **2026-12-21 已到货**（签收次日起 14 个自然日，借用期至 2027-01-04；通过初审即可免费留板），已完成第一轮上板自检（清单与实测记录见 [firmware/README.md](firmware/README.md)）：USB 网口 SSH 可连，`harness_server --with-gate` 在板上跑通，摄像头/屏幕中文/PWM 通道/触摸设备/IMU/预装 YOLO/音频通路已实测；镜头保护膜已取下、摄像头画面正常，现场确认无云台舵机，场景 1–4 改固定机位演示；板子已通过 PC 热点连上外网（`/boot/wifi.*` 持久化）。**MAP 设备绑定已完成**，Agent 侧已接设备级 P-256 请求签名并实测官方模型列表、对话、工具调用、视觉复核与 OCR 脱敏（`MiniCPM5-15B-A2.5B` / `MiniCPM-V-4.7-1B` / `MiniCPM-OCR-1.0`）；板端语音端点与灯光网关还没填。已实板验证 **PC 代理 VoxCPM2 → 板端扬声器播报**（SSE 音频流修复 WAV 头后经 `speaker/play_wav` 播放，失败回退预录/板端 TTS；2026-12-25 宿舍开发期板端 `audio_volume=0` 静音，日志 `muted: true`，彩排/实拍前改回 50 并重启 harness）和 **药盒 OCR 防误服闭环**（取帧 → MiniCPM-OCR 提取药名/规格/用法 → 规则核验 → 红/绿结果卡 + 动态播报 → 触摸左半「已服药」或 IMU 轻敲确认 → 写入 SQLite `med_logs`/`events`；拿错药盒红屏拦阻，超时或「稍后提醒」不记为已服药）。不依赖开发板、不依赖 API key 就能跑通八个演示场景（验收 51/51）和 278 项单测；新增**定时吃药提醒**（一句话教成 cron 技能，到点屏幕显示、播报并推送，不依赖相机、云台和云端；板端未配 TTS 时可用随仓库预录的提醒语音 `firmware/assets/med_reminder.wav` 兜底，上板拷到 `/root/audio/` 即可）、**底盘小步移动与红外避障急停**（`chassis.move`，TB6612 + 双侧红外驱动已实现并有单测；配件已到货，初审不接线，作为软件/模拟器验证）、**纠错即学习**（一句纠正同步改写事件记忆、升版关联技能并留来源）和**空间记忆回放**（回放旧帧与红框、标出位置变化与过期提醒）。**初审走低硬件方案：不焊接、不接底盘/舵机/实体灯，只用板载摄像头/屏幕/扬声器 + PC，详见 [docs/initial-review-plan.md](docs/initial-review-plan.md)。** 投稿要交什么见 [docs/submission.md](docs/submission.md)，进度见 [docs/tasks.md](docs/tasks.md)。
 
 ## 快速开始
 
@@ -12,7 +12,7 @@ OpenBMB「MiniCPM 火种计划 S2」智能硬件赛道参赛项目（[赛道规�
 pip install -r requirements.txt
 python -m agent.cli doctor              # 环境与配置自检
 python -m sim.run_scenarios             # 八个场景端到端，验收 51 / 51
-python -m unittest discover -s tests    # 275 项单测
+python -m unittest discover -s tests    # 278 项单测
 ```
 
 `sim.run_scenarios` 会重置 `data/` 与 `demo/frames/`，并写出 `demo/report-<时间戳>.md`。
@@ -76,9 +76,15 @@ python -m agent.gate_eval --endpoint http://127.0.0.1:8080 --seconds 0   # 只�
 ```bash
 python -m agent.latency_eval --endpoint http://127.0.0.1:8080 --config config.json --vision \
     --captures 3 --vision-repeats 3 --gate-seconds 10 --report .tmp/latency_eval/report.json
+python -m agent.latency_eval --endpoint http://127.0.0.1:8080 --config config.json --ingest \
+    --captures 1 --ingest-repeats 3 --gate-seconds 0 --report .tmp/latency_eval/report_ingest.json
 ```
 
+`--ingest` 把已取到的帧复制到临时数据目录，构造事件包调用真实 `Ingest.handle`（包校验→帧落盘→真实复核→`notify.push`→`ingest.jsonl`），不污染主 `data_dir`，也不含板端 HTTP 上传、规划、屏幕与语音确认。
+
 2026-12-25 实板+真实 `MiniCPM-V-4.7-1B` 实测：`/health` 均值 0.019s；`camera.capture`（含关键帧下载到 PC）均值 0.063s（0.041–0.083s）；端侧门控检查速率 4.62 帧/秒（10.1s / 47 帧，`interval_s=0.2`）；`vision.judge` 均值 1.128s（3 次：0.918/0.995/1.470s，3/3 带 bbox；另一次首测 2.855s 触发了四角裁剪复核并命中）；取帧+视觉复核合计 1.191s（**不含**规划/屏幕/播报，不等同完整告警端到端延迟）。报告见 `demo/latency-eval-20261225.json`。
+
+`--ingest` 实测（取帧 1 次 0.059s，接收复核 3 次）：`Ingest.handle` 均值 2.127s（1.571 / 1.078 / 3.731s），3 次结论均为 `normal`/`info`、各落一条通知（`notify.push`），取帧+接收复核合计 2.186s（**不含**板端 HTTP 上传、规划、屏幕与播报）；报告见 `demo/latency-eval-20261225-ingest.json`。
 
 设备后端下云端理解为空（除非配了真实模型端点），`vision.judge` 会失败并按降级处理——这是有意的，不拿假结果冒充。事件接收端也一样：取不到帧或云端不可用时不给结论，直接推人工确认。
 

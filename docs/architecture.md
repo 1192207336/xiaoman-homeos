@@ -109,7 +109,7 @@
 - `firmware/harness_server.py`：把 HAL 暴露成 `POST /tool/*`（含 `/tool/chassis/move`）与 `GET /frames/*`，与 `agent/tools/backends.py` 的 `DeviceBackend._ROUTES` 一一对应；Bearer token 鉴权；`HALNotReady` 映射为 501。`--with-gate` 启动同进程门控循环后，`GET /gate/stats` 返回诚实计数：`frames_checked` / `passed` / `blocked` / `triggered` / `uploads`（触发事件包数，不等同上传帧数）/ `route_hits` / `last` / `upload_url_configured` / `running` / `elapsed_s`；未启动门控时 `enabled=false` 且计数为 0。
 
 - `agent/gate_eval.py`：采样 `GET /gate/stats` 前后快照，输出窗口内的检查帧数、`passed`/`blocked`、触发事件包、分路命中、`frames_per_event`、`frame_saving_rate` 与 `full_cloud_calls`；口径明确为「每检查一帧一次视觉调用 vs 触发事件包数（可能打包多帧）」，`upload_url` 未配置时提示事件包只写板端 spool。
-- `agent/latency_eval.py`：实测 `/health`、`camera.capture`（含下载到 PC）、端侧门控窗口检查速率、真实 `vision.judge`（加 `--vision`）各段墙钟耗时，落盘原始样本与均值/区间；门控未启动记录为跳过原因不阻断其他段；额外给出「取帧+视觉复核」合计并明确不含规划/屏幕/播报，不等同完整告警端到端延迟；`tests/test_latency_eval.py` 12 项。
+- `agent/latency_eval.py`：实测 `/health`、`camera.capture`（含下载到 PC）、端侧门控窗口检查速率、真实 `vision.judge`（加 `--vision`）各段墙钟耗时，落盘原始样本与均值/区间；门控未启动记录为跳过原因不阻断其他段；加 `--ingest` 把已取到的帧复制到临时数据目录，构造事件包调用真实 `Ingest.handle`（包校验→帧落盘→真实复核→`notify.push`→`ingest.jsonl`），读回最后一条记录并测墙钟耗时，结束后清理临时目录、不污染主 `data_dir`、不发 HTTP；额外给出「取帧+视觉复核」「取帧+事件包接收复核」合计并明确不含规划/屏幕/播报（及 `--ingest` 的板端 HTTP 上传），不等同完整告警端到端延迟；`tests/test_latency_eval.py` 15 项。
 `DeviceBackend` 拿到帧 URL 后会下载到本地 `data/frames/`，视觉模型只认本地文件。
 
 ## 事件接收：端侧 → Agent

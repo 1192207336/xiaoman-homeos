@@ -17,14 +17,27 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from agent import latency_eval  # noqa: E402
 
 
-def make_cfg(backend="device", llm_backend="openai_compat"):
-    return SimpleNamespace(
-        device=SimpleNamespace(backend=backend, endpoint="http://board:8080", token="t",
-                               timeout=10.0),
-        llm=SimpleNamespace(backend=llm_backend, vision_model="MiniCPM-V-4.7-1B",
-                            model="MiniCPM5-15B-A2.5B"),
-        data_dir=Path(tempfile.gettempdir()),
-    )
+class FakeCfg:
+    def __init__(self, data_dir, backend="device", llm_backend="openai_compat"):
+        self.device = SimpleNamespace(backend=backend, endpoint="http://board:8080",
+                                      token="t", timeout=10.0)
+        self.llm = SimpleNamespace(backend=llm_backend, vision_model="MiniCPM-V-4.7-1B",
+                                   model="MiniCPM5-15B-A2.5B")
+        self.safety = SimpleNamespace(quiet_hours="23:00-07:00", max_steps=8,
+                                      daily_call_budget=200)
+        self.data_dir = Path(data_dir)
+
+    @property
+    def frames_dir(self):
+        return self.data_dir / "frames"
+
+    @property
+    def notify_log(self):
+        return self.data_dir / "notifications.jsonl"
+
+
+def make_cfg(backend="device", llm_backend="openai_compat", data_dir=None):
+    return FakeCfg(data_dir or tempfile.gettempdir(), backend, llm_backend)
 
 
 class FakeRegistry:
@@ -41,6 +54,8 @@ class FakeRegistry:
                 ctx.frames[f["id"]] = f
             ctx.last_frames = [f["id"] for f in frames]
             return {"frames": frames, "preset": args.get("preset"), "burst": len(frames)}
+        if name == "notify.push":
+            return {"pushed": True, "id": "n1", "level": args.get("level"), "ts": "t"}
         if name == "vision.judge":
             return self.vision_result or {
                 "conclusion": "画面无异常",
@@ -172,6 +187,59 @@ class LatencyEvalTest(unittest.TestCase):
                                  capture_repeats=1, enable_vision=True, gate_seconds=0,
                                  health_repeats=0, runtime_factory=lambda cfg: rt)
         self.assertFalse(rt.closed)
+
+    def test_ingest_stage_runs_receiver_in_temp_dir(self):
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, True)
+        frame_file = tmp / "capture.jpg"
+        frame_file.write_bytes(b"fake-jpeg-bytes")
+        registry = FakeRegistry(frames=[{"id": "f0", "path": str(frame_file)}])
+        rt = FakeRuntime(registry)
+        report = latency_eval.collect(
+            make_cfg(data_dir=tmp), "http://board:8080", capture_repeats=1,
+            enable_ingest=True, ingest_repeats=1, gate_seconds=0, health_repeats=0,
+            runtime_factory=lambda cfg: rt, clock=FakeClock([0.0, 0.3, 1.0, 3.5]))
+
+        self.assertTrue(rt.closed)
+        ing = report["ingest"]
+        self.assertEqual(ing["latency"]["mean_s"], 2.5)
+        self.assertEqual(ing["statuses"], ["normal"])
+        run = ing["runs"][0]
+        self.assertTrue(run["ok"])
+        self.assertEqual(run["status"], "normal")
+        self.assertEqual(run["level"], "info")
+        self.assertEqual(run["notify_id"], "n1")
+        self.assertEqual(run["conclusion"], "画面无异常")
+        self.assertEqual(report["capture_plus_ingest_s"], 2.8)
+        self.assertNotIn("capture_plus_vision_s", report)
+        self.assertEqual(report["vision"], {"skipped": True})
+        self.assertFalse((tmp / "ingest.jsonl").exists())
+        text = latency_eval.format_summary(report)
+        self.assertIn("事件包接收复核 ingest.handle（临时数据目录，不含板端 HTTP 上传）：均值 2.500s（1 次）", text)
+        self.assertIn("status=normal level=info notify=n1", text)
+        self.assertIn("取帧+事件包接收复核合计（不含规划/屏幕/播报）：2.800s", text)
+
+    def test_ingest_requires_capture_and_real_backend(self):
+        rt = FakeRuntime(FakeRegistry())
+        with self.assertRaises(latency_eval.LatencyError):
+            latency_eval.collect(make_cfg(), "http://board:8080", capture_repeats=0,
+                                 enable_ingest=True, gate_seconds=0, health_repeats=0,
+                                 runtime_factory=lambda cfg: rt)
+        with self.assertRaises(latency_eval.LatencyError):
+            latency_eval.collect(make_cfg(llm_backend="scripted"), "http://board:8080",
+                                 capture_repeats=1, enable_ingest=True, gate_seconds=0,
+                                 health_repeats=0, runtime_factory=lambda cfg: rt)
+        self.assertFalse(rt.closed)
+
+    def test_main_rejects_ingest_with_scripted_backend(self):
+        cfg = make_cfg(llm_backend="scripted")
+        with mock.patch.object(latency_eval.Config, "load", return_value=cfg), \
+                mock.patch.object(latency_eval, "collect") as collect, \
+                redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()) as err:
+            code = latency_eval.main(["--endpoint", "http://board:8080", "--ingest"])
+        self.assertEqual(code, 2)
+        collect.assert_not_called()
+        self.assertIn("llm.backend 应为 openai_compat", err.getvalue())
 
     def test_empty_capture_frames_raise(self):
         class EmptyRegistry(FakeRegistry):

@@ -1,0 +1,96 @@
+{
+  "endpoint": "http://192.168.137.222:8080",
+  "generated_at": "2026-12-25T01:17:30",
+  "preset": "home",
+  "question": "画面里有没有需要处理的异常？",
+  "device_backend": "device",
+  "llm_backend": "openai_compat",
+  "health": {
+    "latency": {
+      "n": 3,
+      "mean_s": 0.025,
+      "min_s": 0.016,
+      "max_s": 0.031,
+      "samples_s": [
+        0.031,
+        0.016,
+        0.029
+      ]
+    },
+    "hal": "MaixHAL",
+    "preset": "home"
+  },
+  "capture": {
+    "latency": {
+      "n": 1,
+      "mean_s": 0.059,
+      "min_s": 0.059,
+      "max_s": 0.059,
+      "samples_s": [
+        0.059
+      ]
+    },
+    "frames": 1
+  },
+  "gate": {
+    "skipped": true
+  },
+  "vision": {
+    "skipped": true
+  },
+  "ingest": {
+    "latency": {
+      "n": 3,
+      "mean_s": 2.127,
+      "min_s": 1.078,
+      "max_s": 3.731,
+      "samples_s": [
+        1.571,
+        1.078,
+        3.731
+      ]
+    },
+    "runs": [
+      {
+        "ok": true,
+        "status": "normal",
+        "level": "info",
+        "conclusion": "没有异常人员或需要处理的异常物体，场景为正常的居家物品摆放。",
+        "notify_id": "3ae09424",
+        "speak_error": null,
+        "evidence_count": 4
+      },
+      {
+        "ok": true,
+        "status": "normal",
+        "level": "info",
+        "conclusion": "没有异常人员或需要处理的异常物体，场景为正常的居家物品摆放。",
+        "notify_id": "08d59d64",
+        "speak_error": null,
+        "evidence_count": 4
+      },
+      {
+        "ok": true,
+        "status": "normal",
+        "level": "info",
+        "conclusion": "疑似玻璃杯",
+        "notify_id": "a85831b8",
+        "speak_error": null,
+        "evidence_count": 5
+      }
+    ],
+    "statuses": [
+      "normal",
+      "normal",
+      "normal"
+    ]
+  },
+  "notes": [
+    "capture 含板端取帧与关键帧下载到 PC 的耗时；vision 为真实模型 vision.judge 调用（可能触发四角裁剪复核）。",
+    "gate 为 /gate/stats 窗口采样折算的检查速率，受 config.json 的 interval_s 与门控计算耗时共同决定。",
+    "ingest（加 --ingest）用已取到的帧在临时数据目录走 Ingest.handle：包校验→帧落盘→真实复核→notify.push 落盘→ingest.jsonl，不含板端 HTTP 上传、模型规划、屏幕显示与语音确认；异常结论时可能触发一次播报（板端静音配置下不发声）。",
+    "不把计划书目标值当实测，也不把本报告折算成完整告警端到端延迟。"
+  ],
+  "capture_plus_ingest_s": 2.186,
+  "finished_at": "2026-12-25T01:17:36"
+}
