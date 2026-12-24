@@ -239,6 +239,25 @@ class DeviceContractTest(unittest.TestCase):
         self.assertNotIn("mode", obs)
         self.assertEqual(self.hal.speeches[-1], "离线兜底")
 
+    def test_speaker_speak_reports_muted_from_backend(self):
+        class MutedBackend:
+            def speaker_play_wav(self, wav):
+                return {"ok": True, "mode": "voxcpm2_online", "muted": True}
+
+            def speaker_speak(self, text):
+                return {"ok": True, "muted": True}
+
+        class Cloud:
+            def tts_synthesize(self, text):
+                return b"RIFF" + b"\x00" * 4 + b"WAVEfmt " + b"\x00" * 20
+
+        ctx = ToolContext(backend=MutedBackend(), cloud=Cloud(), config=self.cfg,
+                          now=lambda: datetime(2026, 12, 14, 12, 0, 0))
+        obs = self.registry.call("speaker.speak", {"text": "静音测试"}, ctx)
+        self.assertTrue(obs["spoken"])
+        self.assertEqual(obs["mode"], "voxcpm2_online")
+        self.assertTrue(obs["muted"])
+
     def test_speaker_play_wav_route_rejects_bad_base64(self):
         status, payload = self.harness.dispatch("POST", "/tool/speaker/play_wav", {},
                                                 b'{"wav_base64": "not-base64!!"}')

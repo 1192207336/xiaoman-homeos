@@ -120,7 +120,7 @@
 - 拉帧用**板端** token（`device.token`），与入站 token 互不相干；远程帧地址会改写到当前连通的板端 endpoint（`--device-endpoint` 或 `config.device.endpoint`，保留路径与查询串），USB/热点切换或板端 `base_url` 过期时仍可下载；本地路径必须落在数据目录内，远程帧下载后落到 `data/frames/`。
 - 复核走同一套工具注册表（`vision.judge`），所以白名单、参数校验、通知落盘与规划闭环完全一致。
 - 分级：异常 → `urgent` 推送并播报；看不清 → `human_confirm`；无异常 → `info`。取不到帧或云端不可用时**不给结论**，直接降级为人工确认。
-- 每次接收追加一行到 `data/ingest.jsonl`（门控得分、帧 id、结论、通知 id、事件 id），复盘时能对上端侧触发与云端结论。
+- 每次接收追加一行到 `data/ingest.jsonl`（门控得分、帧 id、结论、通知 id、事件 id）；告警时的播报结果记录 `speak_mode`/`speak_muted`（板端 `audio_volume=0` 时 `speak_muted: true`，不把静音记成已出声），失败记 `speak_error`；复盘时能对上端侧触发与云端结论。
 
 单线程顺序处理（`HTTPServer`），事件库与技能库不需要并发保护。
 

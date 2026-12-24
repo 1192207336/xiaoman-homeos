@@ -200,6 +200,21 @@ class IngestTest(unittest.TestCase):
         self.assertEqual(result["status"], "normal")
         self.assertEqual(self._notifications()[0]["level"], "info")
 
+    def test_alert_records_speak_muted_when_board_is_silent(self):
+        class SilentBackend:
+            def speaker_speak(self, text):
+                return {"ok": True, "muted": True}
+
+        cloud = FakeCloud({"conclusion": "门口有一名陌生人", "abnormal": True, "confidence": 0.9,
+                           "entity": "陌生人"})
+        ingest = Ingest(self.cfg, self.registry, self.memory, backend=SilentBackend(),
+                        cloud=cloud, now_fn=lambda: datetime(2026, 12, 13, 19, 0))
+        result = ingest.handle(_package(self.frames))
+        self.assertEqual(result["status"], "alert")
+        rec = self._records()[-1]
+        self.assertTrue(rec["speak_muted"])
+        self.assertNotIn("speak_error", rec)
+
     def test_cloud_failure_degrades_to_human_confirm(self):
         cloud = FakeCloud(error=ToolError("视觉模型调用失败: 连接被拒绝"))
         result = self._ingest(cloud).handle(_package(self.frames))

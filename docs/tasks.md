@@ -20,7 +20,7 @@
 | 板端工具服务与契约 | ✅ | `firmware/hal.py` `firmware/harness_server.py` `tests/test_device_contract.py`（含 `lamp/set` 路由） |
 | 联动灯光（第五场景） | 🟡 | `lamp.set` 工具 + 条件校验 + 模拟器回路已通；**真实灯控网关待接**（米家 / Home Assistant / 红外） |
 | 板端语音 / IMU / 预装检测 / GPIO 接线 | ✅ | `MaixHAL` 2026-12-21 实板核对：IMU（LSM6DSOW，m/s² 已归一到 g）、音频共用单 Recorder、YOLO11/YOLOv5 可加载、PWM B2/B3、中文字体、屏幕（需先停 `launcher`）；`tests/test_maix_hal.py` 41 项；TTS/ASR 端点与 `gpio_pins` 待填 |
-| 独立单测套件 | ✅ | `python -m unittest discover -s tests`（280 项） |
+| 独立单测套件 | ✅ | `python -m unittest discover -s tests`（282 项） |
 | 采集 800 张并定标注规范 | 🟡 | 采集与标注规范 v1 已定（`train/README.md`：800+300、7 类标签、脱敏与指标）；数据待采（加分项） |
 | 接官方模型 API（MAP 平台，绑定设备领取额度） | ✅ | 2026-12-21 设备绑定完成（`/root/.config/modelbest/`），凭据拷到本机 `.tmp/modelbest/`（不入库）；Agent 新增 `agent/llm/map_sign.py` 设备 P-256 签名并接入 `OpenAICompatClient`；实测 `/v1/models` 10 个模型、`MiniCPM5-15B-A2.5B` 对话与 `tool_calls`、`MiniCPM-V-4.7-1B` 视觉复核、`MiniCPM-OCR-1.0` OCR 脱敏；配额与限流待确认 |
 | 初审材料与投稿作战包 | ✅ | `docs/submission.md`（可粘贴文案、三条硬验收自检表、投稿前清单）+ `docs/video-script.md`（4 分钟分镜） |
@@ -46,7 +46,7 @@
 | 把工具注册进官方 CPM Harness | ⏳ | 官方预装 Agent Runtime 支持扩展工具与 Skill；接口待查《松果 CAM 使用手册》 |
 | 端侧模型部署 v1 | ⬜ | 加分项；部署后填 `detect_model`，门控从两路投票升到三路 |
 | 场景 1、4 上板跑通 | 🟡 | 初审实板主线改为固定机位找物 + 定时吃药提醒；切换：`XIAOMAN_DEVICE_BACKEND=device XIAOMAN_DEVICE_ENDPOINT=http://<板IP>:8080`；12-25 彩排、12-26 实拍（见 `docs/initial-review-plan.md`） |
-| 端侧事件包 → Agent 的接收端 | ✅ | `agent/ingest.py`（`POST /ingest`）+ `tests/test_ingest.py` 17 项；拉帧地址改写到当前连通 endpoint（`--device-endpoint` 或 `config.device.endpoint`，解决板端 `base_url` 过期/热点切换）；2026-12-25 实板（StubHAL 模拟门控触发）→ PC 接收端真实 HTTP 回路：即时上传 1 次、离线入队 1 次、恢复补传 1 次，真实 `MiniCPM-V-4.7-1B` 复核并落通知（stub 帧判 `alert` 仅验证链路，不验证视觉结论）；板上把 `upload_url` 指到 `http://<PC>:8090/ingest`（PC 端口被占时可换，如 18090） |
+| 端侧事件包 → Agent 的接收端 | ✅ | `agent/ingest.py`（`POST /ingest`）+ `tests/test_ingest.py` 17 项；拉帧地址改写到当前连通 endpoint（`--device-endpoint` 或 `config.device.endpoint`，解决板端 `base_url` 过期/热点切换）；2026-12-25 实板（StubHAL 模拟门控触发）→ PC 接收端真实 HTTP 回路：即时上传 1 次、离线入队 1 次、恢复补传 1 次，真实 `MiniCPM-V-4.7-1B` 复核并落通知（stub 帧判 `alert` 仅验证链路，不验证视觉结论）；告警播报结果在 `ingest.jsonl` 记 `speak_mode`/`speak_muted`（静音不记成已出声）；板上把 `upload_url` 指到 `http://<PC>:8090/ingest`（PC 端口被占时可换，如 18090） |
 | 纠错即学习 + 空间记忆回放 | ✅ | `agent/corrections.py` `agent/replay.py` + `memory.replay` 工具 + CLI `correct`/`replay`；纠错改写事件并留 `corrections` 来源、关联技能校验升版可回滚；回放旧帧红框、位置变化与超 24h 过期提醒；2026-12-25 补：纠正后的实体记入 `stats.entity`，`board_demo` 续用已学最新版并写回自评（纠错后下一轮不回退 v1）；`tests/test_corrections_replay.py` 17 项 + 模拟器场景 6（7 项验收） |
 | 板端语音与 PMOD IO | 🟡 | 音频录放通路已实板核对（单 Recorder 约束、Player 播 WAV 正常）；`tts_url`/`asr_url` 端点与 `gpio_pins` 丝印映射待填；未配时 harness 回 501，Agent 侧已按失败降级处理 |
 | 12-23 前提交含硬件演示的初审版 | 🟡 | 自设节点，非官方截止；**12-24 改为低硬件初审版**（固定机位实板 + 本地提醒，不接线），目标 12-30 提交，见 [docs/initial-review-plan.md](initial-review-plan.md) |

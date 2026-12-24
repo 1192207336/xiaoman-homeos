@@ -203,6 +203,8 @@ def _speaker_speak(args: Dict[str, Any], ctx: ToolContext) -> Dict[str, Any]:
     obs = {"spoken": True, "text": text, "level": level}
     if result.get("mode"):
         obs["mode"] = result["mode"]
+    if "muted" in result:
+        obs["muted"] = bool(result.get("muted"))
     return obs
 
 

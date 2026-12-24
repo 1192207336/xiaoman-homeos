@@ -191,8 +191,13 @@ class Ingest:
         notify = self._push(ctx, level, title, body, [f["id"] for f in frames])
         if status == "alert":
             try:
-                self.registry.call("speaker.speak", {"text": ("注意：%s" % body)[:200],
-                                                     "level": "urgent"}, ctx)
+                sp = self.registry.call("speaker.speak", {"text": ("注意：%s" % body)[:200],
+                                                          "level": "urgent"}, ctx)
+                if isinstance(sp, dict):
+                    if sp.get("mode"):
+                        record["speak_mode"] = sp["mode"]
+                    if "muted" in sp:
+                        record["speak_muted"] = bool(sp["muted"])
             except Exception as e:
                 record["speak_error"] = str(e)
 
