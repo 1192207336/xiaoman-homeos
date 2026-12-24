@@ -113,7 +113,7 @@
 
 ## 事件接收：端侧 → Agent
 
-`firmware/main.py` 触发后把事件包（时间、机位、门控得分与命中原因、帧 URL）写进 `spool/events.jsonl`，配了 `upload_url` 再 POST 一份。Agent 侧由 `agent/ingest.py` 接：
+`firmware/main.py` 触发后把事件包（时间、机位、门控得分与命中原因、帧 URL）写进 `spool/events.jsonl`，配了 `upload_url` 再 POST 一份。POST 失败的事件包进入 `spool/pending.jsonl` 待传队列，主循环每 `upload_retry_s`（默认 5 秒）按 FIFO 补传；有积压时新事件包排在队尾，不越过旧包；队列原子重写（`.tmp` + `os.replace`），清空即删除文件，坏行跳过；重启后从 `pending.jsonl` 继续补传且不重复写 `spool/events.jsonl`。`/gate/stats` 同步输出 `pending_uploads`、`upload_ok`、`upload_failed`、`upload_retried`。Agent 侧由 `agent/ingest.py` 接：
 
 - `POST /ingest`：入站 Bearer token 校验（`ingest.token`），请求体上限 512KB、最多 5 帧，包结构不合法回 400。
 - 拉帧用**板端** token（`device.token`），与入站 token 互不相干；本地路径必须落在数据目录内，远程帧下载后落到 `data/frames/`。

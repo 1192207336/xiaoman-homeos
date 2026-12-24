@@ -7,6 +7,7 @@
 
 触发后把事件包追加到 spool/events.jsonl（帧留在板上，由 harness 的 /frames 提供下载）；
 配置了 upload_url 时同时 POST 一份给 Agent 侧接收端（agent/ingest.py，POST /ingest）。
+上传失败的事件包进入 spool/pending.jsonl，在后续循环按 upload_retry_s 间隔补传（FIFO，至少一次）。
 """
 import argparse
 import json
@@ -33,18 +34,62 @@ def _post(url, package, token=""):
         return resp.read()
 
 
+def _read_pending(path, log=print):
+    """读待传队列；损坏行跳过，避免一行坏数据卡住后续补传。"""
+    try:
+        with open(path, encoding="utf-8") as fh:
+            lines = fh.readlines()
+    except FileNotFoundError:
+        return []
+    out = []
+    for line in lines:
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            pkg = json.loads(line)
+        except ValueError:
+            log("跳过损坏的待传事件包：%r" % line[:80])
+            continue
+        if isinstance(pkg, dict):
+            out.append(pkg)
+    return out
+
+
+def _write_pending(path, packages):
+    """原子重写待传队列；为空时删除文件。"""
+    if not packages:
+        try:
+            os.remove(path)
+        except FileNotFoundError:
+            pass
+        return
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        for pkg in packages:
+            fh.write(json.dumps(pkg, ensure_ascii=False) + "\n")
+    os.replace(tmp, path)
+
+
 def run(hal, cfg, seconds=None, log=print, stop_event=None, stats_sink=None):
     """跑门控循环；seconds=None 表示一直跑（stop_event 置位也可停）。返回门控统计。"""
     gate = Gate(cfg.get("gate"))
     spool_dir = cfg.get("spool_dir", "spool")
     os.makedirs(spool_dir, exist_ok=True)
     spool = os.path.join(spool_dir, "events.jsonl")
+    pending_path = os.path.join(spool_dir, "pending.jsonl")
     interval = float(cfg.get("interval_s", 0.2))
     burst = int(cfg.get("burst", 3))
     upload_url = cfg.get("upload_url", "")
     token = cfg.get("token", "")
+    retry_s = max(0.0, float(cfg.get("upload_retry_s", 5.0)))
+    pending_items = _read_pending(pending_path, log)
+    upload_ok = 0
+    upload_failed = 0
+    upload_retried = 0
 
     started = time.time()
+    last_retry = started - retry_s if pending_items else started
 
     def publish(running):
         if stats_sink is None:
@@ -54,15 +99,45 @@ def run(hal, cfg, seconds=None, log=print, stop_event=None, stats_sink=None):
             "running": running,
             "upload_url_configured": bool(upload_url),
             "spool": spool,
+            "pending_uploads": len(pending_items),
+            "upload_ok": upload_ok,
+            "upload_failed": upload_failed,
+            "upload_retried": upload_retried,
             "interval_s": interval,
             "elapsed_s": round(time.time() - started, 3),
         })
+
+    def flush_pending():
+        nonlocal pending_items, upload_ok, upload_failed, upload_retried, last_retry
+        last_retry = time.time()
+        if not upload_url or not pending_items:
+            return
+        remaining = []
+        delivered = 0
+        for idx, pkg in enumerate(pending_items):
+            try:
+                _post(upload_url, pkg, token)
+            except (urllib.error.URLError, OSError) as e:
+                remaining = pending_items[idx:]
+                upload_failed += 1
+                log("补传失败（仍有 %d 个事件包待传）：%s" % (len(remaining), e))
+                break
+            delivered += 1
+            upload_ok += 1
+            upload_retried += 1
+        pending_items = remaining
+        _write_pending(pending_path, pending_items)
+        if delivered:
+            log("补传成功：%d 个事件包已送达，剩余待传 %d 个"
+                % (delivered, len(pending_items)))
 
     publish(True)
     try:
         while seconds is None or time.time() - started < seconds:
             if stop_event is not None and stop_event.is_set():
                 break
+            if upload_url and pending_items and time.time() - last_retry >= retry_s:
+                flush_pending()
             small, img = hal.small_gray()
             result = gate.update(small, model_conf=hal.detect(img),
                                  sound_event=hal.sound_event(), imu_event=hal.imu_event(),
@@ -80,11 +155,21 @@ def run(hal, cfg, seconds=None, log=print, stop_event=None, stats_sink=None):
                     fh.write(json.dumps(package, ensure_ascii=False) + "\n")
                 log("触发上传：%s %d 帧 score=%.2f reasons=%s"
                     % (package["preset"], len(frames), result["score"], result["reasons"]))
-                if upload_url:
+                if upload_url and not pending_items:
                     try:
                         _post(upload_url, package, token)
+                        upload_ok += 1
                     except (urllib.error.URLError, OSError) as e:
-                        log("上传失败（事件包已留在 %s）：%s" % (spool, e))
+                        upload_failed += 1
+                        pending_items.append(package)
+                        _write_pending(pending_path, pending_items)
+                        last_retry = time.time()
+                        log("上传失败（事件包已加入待传队列 %s，当前 %d 个）：%s"
+                            % (pending_path, len(pending_items), e))
+                elif upload_url:
+                    pending_items.append(package)
+                    _write_pending(pending_path, pending_items)
+                    log("待传队列未清空，新事件包排队（%d 个）" % len(pending_items))
             publish(True)
             time.sleep(interval)
     finally:

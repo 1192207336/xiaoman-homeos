@@ -10,6 +10,7 @@
   "burst": 3,
   "interval_s": 0.2,
   "upload_url": "",
+  "upload_retry_s": 5.0,
   "lamp_gateway": "",
   "audio_dir": "/root/audio",
   "audio_sample_rate": 16000,
