@@ -80,6 +80,11 @@ _MD_IMAGE_RE = re.compile(r"!\[[^\]]*\]\([^)]*\)")
 _MD_LINK_RE = re.compile(r"\[([^\]]*)\]\([^)]*\)")
 _OCR_PLACEHOLDERS = {"image", "img", "无", "未知", "看不清", "无法识别", "未识别",
                      "未识别到", "未找到", "没有", "none", "null", "n/a", "na"}
+_DOSAGE_FORMS = ("缓释片", "分散片", "肠溶片", "咀嚼片", "泡腾片", "口崩片", "含片",
+                 "胶囊", "颗粒", "口服液", "混悬液", "混悬剂", "注射液", "软膏", "乳膏",
+                 "滴眼液", "喷雾剂", "糖浆", "凝胶", "洗剂", "搽剂", "贴", "栓", "丸",
+                 "散", "酊", "片")
+_CJK_RE = re.compile(r"[\u4e00-\u9fff]")
 
 
 def _strip_md(text: str) -> str:
@@ -90,6 +95,29 @@ def _strip_md(text: str) -> str:
     if s.lower() in _OCR_PLACEHOLDERS:
         return ""
     return s
+
+
+def _drug_name_score(name: str) -> Tuple[int, int]:
+    """给候选药名打分：带剂型后缀优先，其次更长的中文名；明显像乱码的记 0 分。"""
+    s = _strip_md(name)
+    if not s or len(s) > 20:
+        return (0, 0)
+    if not _CJK_RE.search(s):
+        return (0, 0)
+    if any(ch in s for ch in "!！?？。，,.；;\t\n"):
+        return (0, 0)
+    has_form = any(tok in s for tok in _DOSAGE_FORMS)
+    return (2 if has_form else 1, min(len(s), 12))
+
+
+def _pick_drug_name(candidates: List[str]) -> str:
+    best = ""
+    best_score = (0, 0)
+    for cand in candidates:
+        score = _drug_name_score(cand)
+        if score > best_score:
+            best, best_score = cand, score
+    return _strip_md(best) if best_score[0] > 0 else ""
 
 
 def _parse_ocr_fields(text: str, doc_type: str = "") -> Dict[str, str]:
@@ -120,12 +148,12 @@ def _parse_ocr_fields(text: str, doc_type: str = "") -> Dict[str, str]:
                     break
             if not matched_sep and _strip_md(line):
                 plain.append(_strip_md(line))
-        # 实测 MiniCPM-OCR 常把药名输出成 Markdown 标题或第一行纯文本
+        # 实测 MiniCPM-OCR 常把药名输出成 Markdown 标题或纯文本，且会夹带别的标题
         if doc_type == "medicine" and not any(
                 any(h in key for h in ("药名", "药品", "名称", "通用名", "商品名", "品名"))
                 for key in parsed):
-            candidate = headings[0] if headings else (plain[0] if plain else "")
-            if candidate and len(candidate) <= 40:
+            candidate = _pick_drug_name(headings + plain)
+            if candidate:
                 parsed = {"药名": candidate, **parsed}
         if parsed:
             return parsed
@@ -174,6 +202,53 @@ def _crop_tiles(path: str) -> List[Tuple[str, Tuple[float, float, float, float],
             return out
     except Exception:
         return []
+
+
+def _ocr_crop_tiles(path: str) -> List[Tuple[str, str]]:
+    """实拍药盒整图容易退化成占位符或乱猜：裁出中间/中下/中带区域再试，返回 (区域名, data url)。"""
+    try:
+        from PIL import Image
+    except Exception:
+        return []
+    p = Path(path or "")
+    if not p.exists():
+        return []
+    regions = [
+        ("中间", 0.25, 0.25, 0.5, 0.5),
+        ("中下", 0.22, 0.36, 0.56, 0.44),
+        ("中带", 0.28, 0.32, 0.67, 0.30),
+    ]
+    try:
+        with Image.open(p) as src:
+            img = src.convert("RGB")
+            w, h = img.size
+            out = []
+            for name, rx, ry, rw, rh in regions:
+                box = (int(round(rx * w)), int(round(ry * h)),
+                       int(round((rx + rw) * w)), int(round((ry + rh) * h)))
+                tile = img.crop(box)
+                buf = io.BytesIO()
+                tile.save(buf, format="JPEG", quality=90)
+                url = "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode("ascii")
+                out.append((name, url))
+            return out
+    except Exception:
+        return []
+
+
+def _ocr_quality(fields: Dict[str, Any]) -> Tuple[int, int, int]:
+    """比较两次药盒 OCR 结果谁更可信：药名带剂型后缀 > 药名更长 > 非空字段更多。"""
+    name = ""
+    for key, val in (fields or {}).items():
+        if any(h in key for h in ("药名", "药品", "名称", "通用名", "商品名", "品名")):
+            name = str(val or "")
+    form_score, name_len = _drug_name_score(name)
+    nonempty = sum(1 for v in (fields or {}).values() if str(v or "").strip())
+    return (form_score, name_len, nonempty)
+
+
+def _has_text_fields(fields: Dict[str, Any]) -> bool:
+    return any(str(v or "").strip() for v in (fields or {}).values())
 
 
 def _has_bbox_evidence(result: Dict[str, Any]) -> bool:
@@ -296,10 +371,42 @@ class LLMCloud(CloudBackend):
             res = self.client.chat_vision(prompt, [url], model=self.ocr_model, system=system)
         except LLMError as e:
             raise ToolError("OCR 模型调用失败: %s" % e) from e
-        picked = _parse_ocr_fields(res.content, doc_type=doc_type)
+        crop_used = ""
+        full_err: Optional[ToolError] = None
+        picked: Optional[Dict[str, str]] = None
+        best_quality: Tuple[int, int, int] = (0, 0, 0)
+        try:
+            picked = _parse_ocr_fields(res.content, doc_type=doc_type)
+        except ToolError as e:
+            if doc_type != "medicine":
+                raise
+            full_err = e
+        if picked is not None:
+            best_quality = _ocr_quality(picked)
+            if doc_type == "medicine" and not _has_text_fields(picked):
+                picked = None
+        # 整图 OCR 对实拍药盒要么退化占位符、要么把文字幻觉成别的词；裁切放大后更稳，全部问一遍挑最可信
+        if doc_type == "medicine":
+            for crop_name, crop_url in _ocr_crop_tiles(frame.get("path", "")):
+                try:
+                    res = self.client.chat_vision(prompt, [crop_url], model=self.ocr_model,
+                                                  system=system)
+                    candidate = _parse_ocr_fields(res.content, doc_type=doc_type)
+                except ToolError:
+                    continue
+                if not _has_text_fields(candidate):
+                    continue
+                quality = _ocr_quality(candidate)
+                if picked is None or quality > best_quality:
+                    picked, best_quality = candidate, quality
+                    crop_used = crop_name
+        if picked is None:
+            raise full_err or ToolError("模型未返回 JSON")
         out: Dict[str, Any] = {"fields": redact_fields(picked), "redacted": True,
                                "confidence": 0.8,
                                "frame_id": frame.get("id", ""), "backend": "llm"}
+        if crop_used:
+            out["crop"] = crop_used
         if doc_type:
             out["doc_type"] = doc_type
         return out

@@ -221,11 +221,14 @@ class FakeIMU:
 class FakeTouchScreen:
     instances = []
     reads = []
+    errors = []
 
     def __init__(self, *args, **kwargs):
         FakeTouchScreen.instances.append(self)
 
     def read(self):
+        if FakeTouchScreen.errors:
+            raise FakeTouchScreen.errors.pop(0)
         if FakeTouchScreen.reads:
             return list(FakeTouchScreen.reads.pop(0))
         return [0, 0, 0]
@@ -267,6 +270,7 @@ def _install_fake_maix():
     for cls in (FakePWM, FakeRecorder, FakePlayer, FakeIMU, FakeYOLO, FakeTouchScreen):
         cls.instances = []
     FakeTouchScreen.reads = []
+    FakeTouchScreen.errors = []
     FakeGPIO.instances = {}
     FakeYOLO.scores = [0.82, 0.31]
     FakeYOLO.fail = False
@@ -635,6 +639,17 @@ class MaixHALTest(unittest.TestCase):
         self.assertFalse(right["confirmed"])
         self.assertEqual(right["source"], "touch")
         self.assertEqual(right["button"], "稍后提醒")
+
+    def test_ui_wait_confirm_recovers_from_transient_touch_error(self):
+        hal = self.make_hal(ui_settle_s=0)
+        FakeTouchScreen.errors = [RuntimeError("transient read failure")]
+        FakeTouchScreen.reads = [[100, 420, 1]]
+        result = hal.ui_wait_confirm(timeout=2, buttons=["已服药", "稍后提醒"],
+                                     allow_imu=False)
+        self.assertTrue(result["confirmed"])
+        self.assertEqual(result["source"], "touch")
+        self.assertEqual(result["button"], "已服药")
+        self.assertTrue(hal._touch_ok)
 
     def test_ui_wait_confirm_imu_knock_accepts(self):
         hal = self.make_hal(ui_settle_s=0)

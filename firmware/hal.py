@@ -291,6 +291,7 @@ class MaixHAL:
         self._imu_ok = True
         self._touch = None
         self._touch_ok = True
+        self._touch_failures = 0
         self._detector = None
         self._detect_ok = True
         self._font = None
@@ -563,9 +564,17 @@ class MaixHAL:
 
                     self._touch = touchscreen.TouchScreen()
                 values = list(self._touch.read() or [])
-        except Exception:
-            self._touch_ok = False
+        except Exception as e:
+            with self._lock:
+                self._touch = None
+                self._touch_failures += 1
+                if self._touch_failures == 1:
+                    print("[hal] touch read failed, retrying: %r" % (e,), flush=True)
+                # 瞬时读失败不能把触摸永久判死；连续失败约 1 秒才关闭这一路
+                if self._touch_failures >= 30:
+                    self._touch_ok = False
             return None
+        self._touch_failures = 0
         if len(values) < 3:
             return None
         try:

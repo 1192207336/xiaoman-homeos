@@ -62,6 +62,12 @@ class OcrParseTest(unittest.TestCase):
         self.assertEqual(_parse_ocr_fields(text, doc_type="medicine"),
                          {"药名": "布洛芬缓释胶囊", "规格": "0.3g"})
 
+    def test_medicine_picks_drug_name_over_stray_headings(self):
+        text = ("# 坚持就是胜利!\n\n# 优五速®\n非布司他片\n\nSHANXI UNIVERSITY\n\n"
+                "教授教授\n\n![image]()")
+        self.assertEqual(_parse_ocr_fields(text, doc_type="medicine"),
+                         {"药名": "非布司他片"})
+
     def test_unparseable_raises(self):
         with self.assertRaises(ToolError):
             _parse_ocr_fields("看不清")
@@ -98,6 +104,74 @@ class MedicineOcrTest(unittest.TestCase):
                                              "用法用量": "口服，一次1粒"})
             self.assertEqual(out["doc_type"], "medicine")
             self.assertTrue(out["redacted"])
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_ocr_medicine_crops_when_full_frame_returns_placeholder(self):
+        tmp = Path(tempfile.mkdtemp())
+        try:
+            from PIL import Image
+
+            frame_path = tmp / "box.jpg"
+            Image.new("RGB", (640, 480), (180, 180, 180)).save(frame_path, "JPEG")
+            client = _StagedClient(["![image]()", "![image]()\n\n非布司他片"])
+            cloud = LLMCloud(client, ocr_model="MiniCPM-OCR-1.0")
+            out = cloud.ocr_extract({"id": "f1", "path": str(frame_path)},
+                                    ["药名", "规格", "用法用量"], doc_type="medicine")
+            self.assertEqual(out["fields"], {"药名": "非布司他片"})
+            self.assertEqual(out.get("crop"), "中间")
+            self.assertEqual(len(client.calls), 4)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_ocr_medicine_crop_overrides_garbage_full_frame(self):
+        tmp = Path(tempfile.mkdtemp())
+        try:
+            from PIL import Image
+
+            frame_path = tmp / "box.jpg"
+            Image.new("RGB", (640, 480), (180, 180, 180)).save(frame_path, "JPEG")
+            client = _StagedClient(["# 户家", "非布司他", "非布司他", "## 非布司他片\n\n![image]()"])
+            cloud = LLMCloud(client, ocr_model="MiniCPM-OCR-1.0")
+            out = cloud.ocr_extract({"id": "f1", "path": str(frame_path)},
+                                    ["药名", "规格", "用法用量"], doc_type="medicine")
+            self.assertEqual(out["fields"], {"药名": "非布司他片"})
+            self.assertEqual(out.get("crop"), "中带")
+            self.assertEqual(len(client.calls), 4)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_ocr_medicine_keeps_full_frame_when_it_has_more_fields(self):
+        tmp = Path(tempfile.mkdtemp())
+        try:
+            from PIL import Image
+
+            frame_path = tmp / "box.jpg"
+            Image.new("RGB", (640, 480), (180, 180, 180)).save(frame_path, "JPEG")
+            full = '{"fields": {"药名": "布洛芬缓释胶囊", "规格": "0.3g", "用法用量": "口服"}}'
+            client = _StagedClient([full, "布洛芬缓释胶囊"])
+            cloud = LLMCloud(client, ocr_model="MiniCPM-OCR-1.0")
+            out = cloud.ocr_extract({"id": "f1", "path": str(frame_path)},
+                                    ["药名", "规格", "用法用量"], doc_type="medicine")
+            self.assertEqual(out["fields"], {"药名": "布洛芬缓释胶囊", "规格": "0.3g",
+                                             "用法用量": "口服"})
+            self.assertNotIn("crop", out)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_ocr_medicine_raises_when_all_crops_are_placeholders(self):
+        tmp = Path(tempfile.mkdtemp())
+        try:
+            from PIL import Image
+
+            frame_path = tmp / "box.jpg"
+            Image.new("RGB", (640, 480), (180, 180, 180)).save(frame_path, "JPEG")
+            client = _StagedClient(["![image]()"])
+            cloud = LLMCloud(client, ocr_model="MiniCPM-OCR-1.0")
+            with self.assertRaises(ToolError):
+                cloud.ocr_extract({"id": "f1", "path": str(frame_path)},
+                                  ["药名", "规格", "用法用量"], doc_type="medicine")
+            self.assertEqual(len(client.calls), 4)
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
 
