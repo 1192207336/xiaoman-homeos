@@ -68,11 +68,22 @@ class IngestConfig:
 
 
 @dataclass
+class NotifyConfig:
+    """手机推送通道。webhook_url 为空时只在本地写 data/notifications.jsonl。"""
+
+    webhook_url: str = ""
+    webhook_format: str = "generic"  # generic | ntfy | serverchan | wecom
+    webhook_token: str = ""
+    timeout: float = 5.0
+
+
+@dataclass
 class Config:
     llm: LLMConfig = field(default_factory=LLMConfig)
     device: DeviceConfig = field(default_factory=DeviceConfig)
     safety: SafetyConfig = field(default_factory=SafetyConfig)
     ingest: IngestConfig = field(default_factory=IngestConfig)
+    notify: NotifyConfig = field(default_factory=NotifyConfig)
     data_dir: Path = DATA_DIR
 
     # ---- 派生路径 ----
@@ -117,7 +128,8 @@ class Config:
         if p.exists():
             raw = json.loads(p.read_text(encoding="utf-8"))
             for section, cls_ in (("llm", LLMConfig), ("device", DeviceConfig),
-                                  ("safety", SafetyConfig), ("ingest", IngestConfig)):
+                                  ("safety", SafetyConfig), ("ingest", IngestConfig),
+                                  ("notify", NotifyConfig)):
                 if section in raw:
                     known = {f for f in cls_().__dict__}
                     setattr(cfg, section, cls_(**{k: v for k, v in raw[section].items() if k in known}))
@@ -157,6 +169,16 @@ class Config:
         for key, attr in ingest_map.items():
             if env.get(key):
                 setattr(self.ingest, attr, int(env[key]) if attr == "port" else env[key])
+        notify_map = {
+            "XIAOMAN_NOTIFY_WEBHOOK_URL": "webhook_url",
+            "XIAOMAN_NOTIFY_WEBHOOK_FORMAT": "webhook_format",
+            "XIAOMAN_NOTIFY_WEBHOOK_TOKEN": "webhook_token",
+            "XIAOMAN_NOTIFY_TIMEOUT": "timeout",
+        }
+        for key, attr in notify_map.items():
+            if env.get(key):
+                raw = env[key]
+                setattr(self.notify, attr, float(raw) if attr == "timeout" else raw)
         if env.get("XIAOMAN_DATA_DIR"):
             self.data_dir = Path(env["XIAOMAN_DATA_DIR"]).expanduser()
 
@@ -192,4 +214,14 @@ class Config:
             problems.append("device.backend=device 但未设置 device.endpoint（或 XIAOMAN_DEVICE_ENDPOINT）")
         elif self.device.backend not in ("sim", "device"):
             problems.append("device.backend 只支持 sim | device，收到 %r" % self.device.backend)
+        from .notify import FORMATS
+
+        if self.notify.webhook_url:
+            if not self.notify.webhook_url.startswith(("http://", "https://")):
+                problems.append("notify.webhook_url 需以 http:// 或 https:// 开头")
+            if self.notify.webhook_format not in FORMATS:
+                problems.append("notify.webhook_format 只支持 %s，收到 %r"
+                                % (" | ".join(FORMATS), self.notify.webhook_format))
+            if self.notify.timeout <= 0:
+                problems.append("notify.timeout 必须大于 0")
         return problems

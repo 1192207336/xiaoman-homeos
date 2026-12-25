@@ -14,6 +14,7 @@ import uuid
 from datetime import datetime
 from typing import Any, Dict, List
 
+from ..notify import push_remote
 from ..replay import build_replay
 from ..safety import in_quiet_hours
 from .registry import ToolContext, ToolError, ToolRegistry, ToolSpec, ToolValidationError
@@ -264,11 +265,22 @@ def _notify_push(args: Dict[str, Any], ctx: ToolContext) -> Dict[str, Any]:
         "body": args["body"],
         "evidence": args.get("evidence", []),
     }
+    notify_cfg = getattr(ctx.config, "notify", None)
+    remote = None
+    if notify_cfg is not None and getattr(notify_cfg, "webhook_url", ""):
+        remote = push_remote(notify_cfg, record)
+        record["remote"] = {k: remote.get(k) for k in
+                            ("channel", "ok", "http_status", "latency_ms")}
+        if remote.get("error"):
+            record["remote"]["error"] = remote["error"]
     path = ctx.config.notify_log
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a", encoding="utf-8") as fh:
         fh.write(json.dumps(record, ensure_ascii=False) + "\n")
-    return {"pushed": True, "id": record["id"], "level": record["level"], "ts": record["ts"]}
+    result = {"pushed": True, "id": record["id"], "level": record["level"], "ts": record["ts"]}
+    if remote is not None:
+        result["remote"] = remote
+    return result
 
 
 def build_registry() -> ToolRegistry:

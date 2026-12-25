@@ -18,10 +18,10 @@
 | 目录 | 职责 | 关键文件 |
 | --- | --- | --- |
 | `firmware/` | 端侧：门控、云台、底盘、硬件抽象、工具服务 | `gating.py` `ptz.py` `chassis.py` `hal.py` `harness_server.py` `main.py` |
-| `agent/` | 大脑：规划、工具、技能、记忆、纠错、回放、自评、问答、事件接收 | `planner.py` `tools/` `skills.py` `memory.py` `corrections.py` `replay.py` `review.py` `qa.py` `teach.py` `ingest.py` `cli.py` `scheduler.py` |
+| `agent/` | 大脑：规划、工具、技能、记忆、纠错、回放、自评、问答、事件接收 | `planner.py` `tools/` `skills.py` `memory.py` `corrections.py` `replay.py` `review.py` `qa.py` `teach.py` `ingest.py` `cli.py` `scheduler.py` `notify.py` |
 | `sim/` | 模拟器：合成帧 + 带像素校验的云端替身，八个场景端到端 | `world.py` `camera.py` `backends.py` `run_scenarios.py` |
 | `skills/` | 技能模板（YAML，运行时转 JSON 版本化存储） | `night_check.yaml` `find_charger.yaml` |
-| `tests/` | 单测 + 板端契约测试 + 事件接收 + 纠错回放 + 底盘测试 | `test_core.py` `test_agent_loop.py` `test_device_contract.py` `test_ingest.py` `test_corrections_replay.py` `test_chassis.py` `test_maix_hal.py` `test_scheduler.py` |
+| `tests/` | 单测 + 板端契约测试 + 事件接收 + 纠错回放 + 底盘测试 | `test_core.py` `test_agent_loop.py` `test_device_contract.py` `test_ingest.py` `test_corrections_replay.py` `test_chassis.py` `test_maix_hal.py` `test_scheduler.py` `test_notify.py` |
 
 ## 工具层：唯一的安全边界
 
@@ -73,6 +73,8 @@
 `agent/board_demo.py` 把一次实板找物彩排串成：执行 → 自评写入/升版 → 若未达成功且已升版，自动加载新版技能重试（默认最多 1 次，`--max-retries 0` 关闭；连续两次失败标记 `needs_human_confirm` 后停止）。每次尝试都保留运行日志与事件实体，命令结束按最终执行与自评是否都为 `success` 返回退出码；`tests/test_board_demo.py` 8 项覆盖升版重试、重试上限、失败停止与 CLI 输出。
 
 `agent/scheduler.py` 是本地定时调度：发现 `trigger.type=schedule` 且 cron 合法的技能，按分钟槽（`YYYY-MM-DDTHH:MM`）判断是否到点；每个技能每个槽最多执行一次（`--force` 可忽略记录重跑），已触发状态原子写入 `data/schedule_state.json`，重启不重复触发。无到点技能时不创建 `Runtime`；同一分钟内多个技能各自执行，单个异常只记在该技能条目里并照样占槽，不影响其他技能。`tick()` 单次检查，`watch()` 常驻轮询并容忍单轮异常；CLI 为 `python -m agent.cli schedule`（`--list` / `--now` / `--dry-run` / `--force` / `--watch` / `--interval` / `--max-ticks` / `--state`）。`tests/test_scheduler.py` 8 项。
+
+`agent/notify.py` 是可选手机推送通道：`notify.push` 始终向 `data/notifications.jsonl` 追加记录；配置 `notify.webhook_url` 时按 `notify.webhook_format`（`generic` / `ntfy` / `serverchan` / `wecom`）POST 远程通知，`notify.webhook_token` 用于 Bearer 鉴权。远程超时、连接失败、HTTP 非 2xx 或厂商返回码非 0 只记入返回值的 `remote` 与本地记录的 `remote` 字段（错误信息脱敏，不回显 URL/key），工具仍返回 `pushed: true` 且不抛错，避免重试导致本地重复通知。CLI 为 `python -m agent.cli notify --title ... --body ...`（远程配置且失败时退出码 1）。`tests/test_notify.py` 9 项（四格式 + 失败降级 + 配置/环境变量 + CLI）。
 
 ### 纠错即学习
 
@@ -144,4 +146,4 @@
 
 ## 配置
 
-优先级：显式 `--config` 文件 > `XIAOMAN_*` 环境变量 > 内置默认值。模板见 `config.example.json`；`config.json` 含 API key，不入库。
+优先级：显式 `--config` 文件 > `XIAOMAN_*` 环境变量 > 内置默认值。模板见 `config.example.json`；`config.json` 含 API key，不入库。`notify` 段字段：`webhook_url`（空 = 仅本地）、`webhook_format`（`generic|ntfy|serverchan|wecom`）、`webhook_token`、`timeout`（秒）；环境变量 `XIAOMAN_NOTIFY_WEBHOOK_URL` / `XIAOMAN_NOTIFY_WEBHOOK_FORMAT` / `XIAOMAN_NOTIFY_WEBHOOK_TOKEN` / `XIAOMAN_NOTIFY_TIMEOUT`。

@@ -169,6 +169,7 @@ python -m unittest discover -s tests -v
 - `tests/test_corrections_replay.py`：纠错口语解析、事件/实体索引/摘要与来源记录、关联技能升版与回滚、同值不重复、隐私级联删除、回放载荷与旧帧红框、过期提醒与工具参数校验。
 - `tests/test_chassis.py`：TB6612 驱动电平与占空比、转向极性、启动前/行进中避障、倒车限时、限值校验、异常断电停车；模拟器位姿/避障/故障；`chassis.move` 工具 Schema 与边界。
 - `tests/test_scheduler.py`：定时技能 cron 到点自动执行、同分钟去重与 `--force`、重启续接、`--dry-run` 不落状态、单技能异常不影响其他、常驻轮询与单轮异常容错。
+- `tests/test_notify.py`：无 webhook 仅落本地；generic/ntfy/Server酱/企业微信机器人请求格式与级别映射；HTTP 非 2xx、连接失败、厂商返回码非 0、非法格式均不阻塞本地记录且错误不回显 URL/key；配置加载与 `XIAOMAN_NOTIFY_*` 环境变量；`notify` CLI 退出码。
 
 ## 上板后要补的实测
 

@@ -29,5 +29,11 @@
     "host": "127.0.0.1",
     "port": 8090,
     "token": ""
+  },
+  "notify": {
+    "webhook_url": "",
+    "webhook_format": "generic",
+    "webhook_token": "",
+    "timeout": 5.0
   }
 }

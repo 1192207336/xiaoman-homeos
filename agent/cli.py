@@ -80,6 +80,10 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     if cfg.llm.map_state_dir:
         print("请求签名    : MAP 设备 P-256 (%s)" % cfg.llm.map_state_path())
     print("身体后端    : %s (endpoint=%s)" % (cfg.device.backend, cfg.device.endpoint or "-"))
+    notify_desc = "本地 jsonl"
+    if cfg.notify.webhook_url:
+        notify_desc += " + 远程 %s" % cfg.notify.webhook_format
+    print("通知推送    : %s" % notify_desc)
     problems = cfg.validate()
     print("配置问题    : %s" % ("无" if not problems else "；".join(problems)))
 
@@ -410,6 +414,28 @@ def cmd_schedule(args: argparse.Namespace) -> int:
     return 0 if ok else 1
 
 
+def cmd_notify(args: argparse.Namespace) -> int:
+    cfg = Config.load(Path(args.config) if args.config else None)
+    ctx = ToolContext(backend=None, cloud=None, config=cfg, now=datetime.now)
+    result = build_registry().call("notify.push", {
+        "level": args.level, "title": args.title, "body": args.body,
+    }, ctx)
+    print("本地通知：id=%s level=%s ts=%s → %s"
+          % (result["id"], result["level"], result["ts"], cfg.notify_log))
+    remote = result.get("remote")
+    if not remote:
+        print("远程推送：未配置（仅本地）")
+        return 0
+    if remote.get("ok"):
+        print("远程推送：成功（%s，HTTP %s，%dms）"
+              % (remote.get("channel"), remote.get("http_status"),
+                 remote.get("latency_ms", 0)))
+        return 0
+    print("远程推送：失败（%s，HTTP %s，%s）"
+          % (remote.get("channel"), remote.get("http_status"), remote.get("error") or "未知原因"))
+    return 1
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="xiaoman", description="小满 · 会成长的具身家庭 OS")
     p.add_argument("--config", help="配置文件路径，默认仓库根 config.json")
@@ -439,6 +465,12 @@ def build_parser() -> argparse.ArgumentParser:
     sc.add_argument("--force", action="store_true", help="忽略本时间槽已触发记录再执行一次")
     sc.add_argument("--state", help="调度状态文件路径（缺省 data/schedule_state.json）")
     sc.set_defaults(func=cmd_schedule)
+
+    nt = sub.add_parser("notify", help="推送一条测试通知（本地 jsonl，配了 webhook 时同步远程）")
+    nt.add_argument("--level", default="info", choices=["info", "warn", "urgent", "human_confirm"])
+    nt.add_argument("--title", required=True)
+    nt.add_argument("--body", required=True)
+    nt.set_defaults(func=cmd_notify)
 
     a = sub.add_parser("ask", help="回溯问答")
     a.add_argument("question")
