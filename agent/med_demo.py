@@ -18,9 +18,10 @@ from typing import Any, Callable, Dict, Optional
 from .cli import Runtime
 from .config import Config
 from .console import utf8_stdio
-from .med import (MED_OCR_FIELDS, VERDICT_MATCH, VERDICT_MISMATCH, build_card,
-                  normalize_rule, spoken_text, verify_medication)
+from .med import (MED_OCR_FIELDS, VERDICT_MATCH, VERDICT_MISMATCH, build_alert,
+                  build_card, normalize_rule, spoken_text, verify_medication)
 from .privacy import redact_fields
+from .tools.registry import ToolContext
 
 CONFIRM_BUTTON = "已服药"
 LATER_BUTTON = "稍后提醒"
@@ -89,11 +90,39 @@ def _show_card(backend: Any, card: Dict[str, Any]) -> Dict[str, Any]:
     return obs
 
 
+def _push_alert(registry: Any, config: Any, backend: Any, cloud: Any, memory: Any,
+                clock: Callable[[], datetime], alert: Dict[str, Any],
+                frame_id: str) -> Dict[str, Any]:
+    out = dict(alert)
+    out.update({"pushed": False, "id": "", "remote": None, "error": ""})
+    if registry is None or config is None:
+        return out
+    try:
+        ctx = ToolContext(backend=backend, cloud=cloud, config=config,
+                          memory=memory, now=clock)
+        result = registry.call("notify.push", {
+            "level": alert["level"], "title": alert["title"][:40],
+            "body": alert["body"][:300],
+            "evidence": [frame_id] if frame_id else [],
+        }, ctx)
+        out["pushed"] = bool(result.get("pushed"))
+        out["id"] = str(result.get("id", ""))
+        remote = result.get("remote")
+        if isinstance(remote, dict):
+            out["remote"] = {k: remote.get(k) for k in
+                             ("channel", "ok", "http_status", "latency_ms", "error")
+                             if remote.get(k) is not None}
+    except Exception as e:
+        out["error"] = "%s: %s" % (type(e).__name__, e)
+    return out
+
+
 def run_med_check(backend: Any, cloud: Any, memory: Any, rule_spec: Any,
                   *, now_fn: Optional[Callable[[], datetime]] = None,
                   preset: str = "home", burst: int = 1,
                   confirm_timeout: float = 15.0, room: str = "",
-                  skill_id: str = "med_box_verify") -> Dict[str, Any]:
+                  skill_id: str = "med_box_verify",
+                  registry: Any = None, config: Any = None) -> Dict[str, Any]:
     clock = now_fn or datetime.now
     rule = normalize_rule(rule_spec)
     if not rule["name"]:
@@ -190,6 +219,12 @@ def run_med_check(backend: Any, cloud: Any, memory: Any, rule_spec: Any,
             frame_path=frame_path, spoken_text=spoken_text(verification),
             skill_id=skill_id, room=room or preset)
 
+    alert = build_alert(verification, confirmed, confirm)
+    alert_result = None
+    if alert is not None:
+        alert_result = _push_alert(registry, config, backend, cloud, memory,
+                                   clock, alert, frame_id)
+
     return {
         "ts": ts.replace(microsecond=0).isoformat(),
         "expected": expected,
@@ -207,6 +242,7 @@ def run_med_check(backend: Any, cloud: Any, memory: Any, rule_spec: Any,
         "event_id": event_id,
         "med_log_id": med_log_id,
         "written": bool(event_id is not None and med_log_id is not None),
+        "alert": alert_result,
     }
 
 
@@ -262,7 +298,8 @@ def main(argv=None) -> int:
             now_fn=lambda: fixed_now or datetime.now(),
             preset=args.preset, burst=args.burst,
             confirm_timeout=args.confirm_timeout,
-            room=args.room or args.preset)
+            room=args.room or args.preset,
+            registry=rt.registry, config=cfg)
         v = result["verification"]
         print("期望药品：%s" % v["expected"])
         print("识别结果：药名=%s / 规格用法=%s" % (v["observed_name"] or "（空）",
@@ -282,6 +319,22 @@ def main(argv=None) -> int:
             print("确认结果：confirmed=%s source=%s button=%s elapsed=%ss%s"
                   % (c.get("confirmed"), c.get("source"), c.get("button"),
                      c.get("elapsed_s"), (" " + c["error"]) if c.get("error") else ""))
+        a = result.get("alert") or {}
+        if a:
+            remote = a.get("remote") or {}
+            remote_desc = "仅本地"
+            if remote:
+                remote_desc = "远程 %s ok=%s HTTP %s %sms" % (
+                    remote.get("channel"), remote.get("ok"),
+                    remote.get("http_status"), remote.get("latency_ms"))
+                if remote.get("error"):
+                    remote_desc += " 错误=%s" % remote["error"]
+            print("告警推送：color=%s level=%s pushed=%s id=%s %s%s"
+                  % (a.get("color"), a.get("level"), a.get("pushed"),
+                     a.get("id") or "-", remote_desc,
+                     (" " + a["error"]) if a.get("error") else ""))
+        else:
+            print("告警推送：无需推送（绿卡已确认）")
         print("落库：event_id=%s med_log_id=%s frame=%s"
               % (result["event_id"], result["med_log_id"], result["frame_path"]))
         print(json.dumps({

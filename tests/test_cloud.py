@@ -12,7 +12,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from agent.cloud import LLMCloud, _normalize_bbox, _parse_ocr_fields  # noqa: E402
+from agent.cloud import LLMCloud, _extract_json, _normalize_bbox, _parse_ocr_fields  # noqa: E402
 from agent.llm.base import ChatResult  # noqa: E402
 from agent.tools.registry import ToolError  # noqa: E402
 
@@ -35,6 +35,41 @@ class BboxNormalizeTest(unittest.TestCase):
     def test_normalized_xywh_kept(self):
         self.assertEqual(_normalize_bbox([0.48, 0.62, 0.3, 0.24]), [0.48, 0.62, 0.3, 0.24])
         self.assertEqual(_normalize_bbox([0.3, 0.4, 0.8, 0.9]), [0.3, 0.4, 0.5, 0.5])
+
+
+class ExtractJsonTest(unittest.TestCase):
+    def test_repairs_missing_comma_between_fields(self):
+        text = '{"conclusion": "有杯子" "confidence": 0.8}'
+        self.assertEqual(_extract_json(text), {"conclusion": "有杯子", "confidence": 0.8})
+
+    def test_repairs_missing_comma_between_objects(self):
+        text = ('{"evidence": [{"label": "a", "bbox": [1,2,3,4]} '
+                '{"label": "b", "bbox": [1,2,3,4]}]}')
+        out = _extract_json(text)
+        self.assertEqual([e["label"] for e in out["evidence"]], ["a", "b"])
+
+    def test_repairs_raw_newline_inside_string(self):
+        text = '{"description": "第一行\n第二行", "abnormal": false}'
+        self.assertEqual(_extract_json(text), {"description": "第一行\n第二行", "abnormal": False})
+
+    def test_ignores_prose_and_trailing_commas(self):
+        text = '结果如下：\n```json\n{"conclusion": "无", "evidence": [],}\n```\n备注：{忽略}'
+        self.assertEqual(_extract_json(text), {"conclusion": "无", "evidence": []})
+
+    def test_repairs_missing_colon_after_key(self):
+        text = '{"conclusion" "有杯子", "confidence": 0.8}'
+        self.assertEqual(_extract_json(text), {"conclusion": "有杯子", "confidence": 0.8})
+
+    def test_repairs_multiple_issues_together(self):
+        text = '{"conclusion": "第一行\n第二行" "confidence": 0.8,}'
+        self.assertEqual(_extract_json(text),
+                         {"conclusion": "第一行\n第二行", "confidence": 0.8})
+
+    def test_unparseable_raises_tool_error(self):
+        with self.assertRaises(ToolError):
+            _extract_json("这里没有 JSON")
+        with self.assertRaises(ToolError):
+            _extract_json('{"conclusion": "看见"红色"杯子"}')
 
 
 class OcrParseTest(unittest.TestCase):
@@ -120,7 +155,7 @@ class MedicineOcrTest(unittest.TestCase):
                                     ["药名", "规格", "用法用量"], doc_type="medicine")
             self.assertEqual(out["fields"], {"药名": "非布司他片"})
             self.assertEqual(out.get("crop"), "中间")
-            self.assertEqual(len(client.calls), 4)
+            self.assertEqual(len(client.calls), 5)
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
 
@@ -137,7 +172,7 @@ class MedicineOcrTest(unittest.TestCase):
                                     ["药名", "规格", "用法用量"], doc_type="medicine")
             self.assertEqual(out["fields"], {"药名": "非布司他片"})
             self.assertEqual(out.get("crop"), "中带")
-            self.assertEqual(len(client.calls), 4)
+            self.assertEqual(len(client.calls), 5)
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
 
@@ -171,7 +206,7 @@ class MedicineOcrTest(unittest.TestCase):
             with self.assertRaises(ToolError):
                 cloud.ocr_extract({"id": "f1", "path": str(frame_path)},
                                   ["药名", "规格", "用法用量"], doc_type="medicine")
-            self.assertEqual(len(client.calls), 4)
+            self.assertEqual(len(client.calls), 5)
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
 

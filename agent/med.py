@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 MED_OCR_FIELDS = ["药名", "规格", "用法用量"]
 
@@ -170,3 +170,34 @@ def build_card(verification: Dict[str, Any]) -> Dict[str, Any]:
     body = "%s\n应为：%s\n请对准药盒后重试，不要服用" % (detail, expected)
     return {"theme": "danger", "title": "无法确认 请勿服用",
             "body": body[:120], "buttons": []}
+
+
+def build_alert(verification: Dict[str, Any], confirmed: bool,
+                confirm: Optional[Dict[str, Any]] = None) -> Optional[Dict[str, Any]]:
+    """红卡/黄卡对应的手机告警：红=urgent（拿错/无法确认），黄=warn（核对通过但未确认服药）。"""
+    verdict = verification.get("verdict")
+    expected = verification.get("expected") or "该药品"
+    observed = (verification.get("observed_name") or "").strip()
+    if verdict == VERDICT_MISMATCH:
+        return {"color": "red", "level": "urgent", "theme": "danger",
+                "title": "小满药盒告警：拿错药盒",
+                "body": "识别到：%s，应为：%s。已拦阻未服用，请核对药盒。"
+                        % (observed or "未知药名", expected)}
+    if verdict == VERDICT_UNCERTAIN:
+        reasons = "；".join(str(r) for r in (verification.get("reasons") or [])) or "信息不足"
+        return {"color": "red", "level": "urgent", "theme": "danger",
+                "title": "小满药盒告警：无法确认",
+                "body": "无法确认药盒（%s），应为：%s。已拦阻未服用，请重新对准药盒。"
+                        % (reasons[:60], expected)}
+    if verdict == VERDICT_MATCH and not confirmed:
+        confirm = confirm or {}
+        if confirm.get("timed_out") or confirm.get("source") == "timeout":
+            how = "等待确认超时"
+        elif confirm.get("button"):
+            how = "点了「%s」" % str(confirm["button"])[:8]
+        else:
+            how = "未完成确认"
+        return {"color": "yellow", "level": "warn", "theme": "warn",
+                "title": "小满药盒提醒：未确认服药",
+                "body": "核对通过：%s，但%s，未记入用药日志。" % (expected, how)}
+    return None

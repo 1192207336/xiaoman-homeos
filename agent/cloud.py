@@ -46,18 +46,101 @@ def _data_url(path: str) -> str:
     return "data:%s;base64,%s" % (mime, base64.b64encode(p.read_bytes()).decode("ascii"))
 
 
+def _balanced_json_object(text: str) -> str:
+    """从混杂文本里取出第一个括号配平的 JSON 对象，避免贪婪匹配把后面无关的 } 吞进来。"""
+    text = text or ""
+    start = text.find("{")
+    while start != -1:
+        depth = 0
+        in_str = False
+        esc = False
+        for i in range(start, len(text)):
+            ch = text[i]
+            if in_str:
+                if esc:
+                    esc = False
+                elif ch == "\\":
+                    esc = True
+                elif ch == '"':
+                    in_str = False
+                continue
+            if ch == '"':
+                in_str = True
+            elif ch == "{":
+                depth += 1
+            elif ch == "}":
+                depth -= 1
+                if depth == 0:
+                    return text[start:i + 1]
+        tail = text[start:].rstrip()
+        if depth > 0 and depth <= 8:
+            return tail + "}" * depth
+        start = text.find("{", start + 1)
+    return ""
+
+
+def _fix_json_at(s: str, err: json.JSONDecodeError) -> Optional[str]:
+    """按 JSONDecodeError 报的位置做一步保守修复，修不了返回 None。"""
+    pos = err.pos
+    msg = err.msg or ""
+    if msg.startswith("Expecting ',' delimiter"):
+        prev = s[:pos].rstrip()
+        nxt = s[pos:].lstrip()
+        if prev and nxt and prev[-1] not in ",:[{" and nxt[0] not in ",:]}":
+            return s[:pos] + ", " + s[pos:]
+        return None
+    if msg.startswith("Invalid control character"):
+        ch = s[pos:pos + 1]
+        if ch == "\n":
+            return s[:pos] + "\\n" + s[pos + 1:]
+        if ch == "\r":
+            return s[:pos] + "\\r" + s[pos + 1:]
+        if ch == "\t":
+            return s[:pos] + "\\t" + s[pos + 1:]
+        return None
+    if msg.startswith("Unterminated string"):
+        i = pos + 1
+        while i < len(s):
+            if s[i] == "\\":
+                i += 2
+                continue
+            if s[i] == '"':
+                break
+            if s[i] in "\r\n":
+                return s[:i] + "\\n" + s[i + 1:]
+            i += 1
+        return None
+    if msg.startswith("Expecting ':' delimiter"):
+        prev = s[:pos].rstrip()
+        if prev and prev[-1] == '"':
+            return s[:pos] + ": " + s[pos:]
+        return None
+    if msg.startswith("Extra data"):
+        return s[:pos].rstrip()
+    return None
+
+
 def _extract_json(text: str) -> Dict[str, Any]:
-    m = re.search(r"\{.*\}", text or "", re.S)
-    if not m:
+    chunk = _balanced_json_object(text)
+    if not chunk:
         raise ToolError("模型未返回 JSON: %s" % (text or "")[:200])
-    chunk = m.group(0)
-    try:
-        return json.loads(chunk)
-    except json.JSONDecodeError as e:
+    candidate = re.sub(r"^```(?:json)?\s*|\s*```$", "", chunk.strip(), flags=re.I)
+    candidate = re.sub(r",\s*([}\]])", r"\1", candidate)
+    last_err: Optional[json.JSONDecodeError] = None
+    for _ in range(12):
         try:
-            return json.loads(re.sub(r",\s*([}\]])", r"\1", chunk))
-        except json.JSONDecodeError as e2:
-            raise ToolError("模型返回的 JSON 不合法: %s" % e2) from e2
+            obj = json.loads(candidate)
+        except json.JSONDecodeError as e:
+            last_err = e
+            fixed = _fix_json_at(candidate, e)
+            if not fixed or fixed == candidate:
+                break
+            candidate = fixed
+            continue
+        if isinstance(obj, dict):
+            return obj
+        raise ToolError("模型返回的 JSON 顶层不是对象: %s" % candidate[:200])
+    raise ToolError("模型返回的 JSON 不合法: %s" % last_err) from last_err
 
 
 def _normalize_bbox(bbox: Any) -> List[float]:
@@ -217,6 +300,7 @@ def _ocr_crop_tiles(path: str) -> List[Tuple[str, str]]:
         ("中间", 0.25, 0.25, 0.5, 0.5),
         ("中下", 0.22, 0.36, 0.56, 0.44),
         ("中带", 0.28, 0.32, 0.67, 0.30),
+        ("中下带", 0.28, 0.46, 0.72, 0.34),
     ]
     try:
         with Image.open(p) as src:

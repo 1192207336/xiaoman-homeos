@@ -1,6 +1,7 @@
 """P0-2 药盒防误服闭环测试：规则核验、SQLite 用药日志、编排流程与降级。"""
 from __future__ import annotations
 
+import json
 import shutil
 import sys
 import tempfile
@@ -10,9 +11,11 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from agent.med import build_card, normalize_rule, spoken_text, verify_medication  # noqa: E402
+from agent.config import Config  # noqa: E402
+from agent.med import build_alert, build_card, normalize_rule, spoken_text, verify_medication  # noqa: E402
 from agent.med_demo import run_med_check  # noqa: E402
 from agent.memory import EventStore  # noqa: E402
+from agent.tools.builtin import build_registry  # noqa: E402
 from agent.tools.registry import ToolError  # noqa: E402
 
 
@@ -71,6 +74,35 @@ class MedRuleTest(unittest.TestCase):
                                           "observed_name": "维生素C"}))
         self.assertIn("不要服用", spoken_text({"verdict": "uncertain", "expected": "布洛芬",
                                               "observed_name": ""}))
+
+    def test_build_alert_maps_red_yellow_and_green(self):
+        mismatch = build_alert({"verdict": "mismatch", "expected": "布洛芬",
+                                "observed_name": "维生素C"}, False)
+        self.assertEqual((mismatch["color"], mismatch["level"]), ("red", "urgent"))
+        self.assertIn("拿错药盒", mismatch["title"])
+        self.assertIn("维生素C", mismatch["body"])
+        self.assertIn("布洛芬", mismatch["body"])
+
+        uncertain = build_alert({"verdict": "uncertain", "expected": "布洛芬",
+                                 "observed_name": "", "reasons": ["没有识别到药名"]}, False)
+        self.assertEqual((uncertain["color"], uncertain["level"]), ("red", "urgent"))
+        self.assertIn("无法确认", uncertain["title"])
+        self.assertIn("没有识别到药名", uncertain["body"])
+
+        timeout = build_alert({"verdict": "match", "expected": "布洛芬",
+                               "observed_name": "布洛芬缓释胶囊"}, False,
+                              {"source": "timeout", "timed_out": True, "button": ""})
+        self.assertEqual((timeout["color"], timeout["level"]), ("yellow", "warn"))
+        self.assertIn("未确认服药", timeout["title"])
+        self.assertIn("超时", timeout["body"])
+
+        later = build_alert({"verdict": "match", "expected": "布洛芬",
+                             "observed_name": "布洛芬缓释胶囊"}, False,
+                            {"source": "touch", "timed_out": False, "button": "稍后提醒"})
+        self.assertIn("稍后提醒", later["body"])
+
+        self.assertIsNone(build_alert({"verdict": "match", "expected": "布洛芬",
+                                       "observed_name": "布洛芬缓释胶囊"}, True))
 
 
 class MedLogStoreTest(unittest.TestCase):
@@ -180,9 +212,17 @@ class MedDemoFlowTest(unittest.TestCase):
         self.store.close()
         shutil.rmtree(self.tmp, ignore_errors=True)
 
-    def _run(self, backend, cloud, rule):
+    def _run(self, backend, cloud, rule, **kw):
         return run_med_check(backend, cloud, self.store, rule,
-                             now_fn=lambda: self.ts, preset="home", confirm_timeout=5.0)
+                             now_fn=lambda: self.ts, preset="home",
+                             confirm_timeout=5.0, **kw)
+
+    def _notifications(self):
+        path = self.tmp / "notifications.jsonl"
+        if not path.exists():
+            return []
+        return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()
+                if line.strip()]
 
     def test_match_then_touch_confirm_writes_event_and_med_log(self):
         backend = FakeBackend(str(self.frame), ui_event={
@@ -283,6 +323,57 @@ class MedDemoFlowTest(unittest.TestCase):
         self.assertEqual(len(backend.speeches), 1)
         self.assertIn("核对通过", backend.speeches[0])
         self.assertEqual(self.store.med_logs(5)[0]["confirm_source"], "imu")
+
+    def test_mismatch_pushes_red_alert(self):
+        cfg = Config(data_dir=self.tmp)
+        backend = FakeBackend(str(self.frame))
+        cloud = FakeCloud({"药名": "非布司他片"})
+        res = self._run(backend, cloud, "布洛芬", registry=build_registry(), config=cfg)
+
+        self.assertEqual(res["alert"]["color"], "red")
+        self.assertEqual(res["alert"]["level"], "urgent")
+        self.assertTrue(res["alert"]["pushed"])
+        notes = self._notifications()
+        self.assertEqual(len(notes), 1)
+        self.assertEqual(notes[0]["level"], "urgent")
+        self.assertIn("拿错药盒", notes[0]["title"])
+        self.assertIn("非布司他片", notes[0]["body"])
+        self.assertEqual(notes[0]["evidence"], ["f1"])
+
+    def test_uncertain_pushes_red_alert(self):
+        cfg = Config(data_dir=self.tmp)
+        backend = FakeBackend(str(self.frame))
+        cloud = FakeCloud(error="OCR 模型调用失败: timeout")
+        res = self._run(backend, cloud, "布洛芬", registry=build_registry(), config=cfg)
+
+        self.assertEqual(res["alert"]["color"], "red")
+        notes = self._notifications()
+        self.assertEqual(notes[0]["level"], "urgent")
+        self.assertIn("无法确认", notes[0]["title"])
+
+    def test_match_timeout_pushes_yellow_alert(self):
+        cfg = Config(data_dir=self.tmp)
+        backend = FakeBackend(str(self.frame))
+        cloud = FakeCloud({"药名": "布洛芬缓释胶囊"})
+        res = self._run(backend, cloud, "布洛芬", registry=build_registry(), config=cfg)
+
+        self.assertEqual(res["alert"]["color"], "yellow")
+        self.assertEqual(res["alert"]["level"], "warn")
+        notes = self._notifications()
+        self.assertEqual(notes[0]["level"], "warn")
+        self.assertIn("未确认服药", notes[0]["title"])
+        self.assertIn("超时", notes[0]["body"])
+
+    def test_confirmed_match_does_not_push_alert(self):
+        cfg = Config(data_dir=self.tmp)
+        backend = FakeBackend(str(self.frame), ui_event={
+            "confirmed": True, "source": "touch", "button": "已服药",
+            "x": 80, "y": 420, "elapsed_s": 0.3, "timed_out": False})
+        cloud = FakeCloud({"药名": "布洛芬缓释胶囊"})
+        res = self._run(backend, cloud, "布洛芬", registry=build_registry(), config=cfg)
+
+        self.assertIsNone(res["alert"])
+        self.assertEqual(self._notifications(), [])
 
 
 if __name__ == "__main__":
