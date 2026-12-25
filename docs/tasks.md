@@ -20,8 +20,8 @@
 | 板端工具服务与契约 | ✅ | `firmware/hal.py` `firmware/harness_server.py` `tests/test_device_contract.py`（含 `lamp/set` 路由） |
 | 联动灯光（第五场景） | 🟡 | `lamp.set` 工具 + 条件校验 + 模拟器回路已通；**真实灯控网关待接**（米家 / Home Assistant / 红外） |
 | 板端语音 / IMU / 预装检测 / GPIO 接线 | ✅ | `MaixHAL` 2026-12-21 实板核对：IMU（LSM6DSOW，m/s² 已归一到 g）、音频共用单 Recorder、YOLO11/YOLOv5 可加载、PWM B2/B3、中文字体、屏幕（需先停 `launcher`）；`tests/test_maix_hal.py` 41 项；TTS/ASR 端点与 `gpio_pins` 待填 |
-| 独立单测套件 | ✅ | `python -m unittest discover -s tests`（299 项） |
-| 采集 800 张并定标注规范 | 🟡 | 采集与标注规范 v1 已定（`train/README.md`：800+300、7 类标签、脱敏与指标）；数据待采（加分项） |
+| 独立单测套件 | ✅ | `python -m unittest discover -s tests`（332 项） |
+| 采集 800 张并定标注规范 | 🟡 | 采集与标注规范 v1 已定（`train/README.md`：800+300、7 类标签、脱敏与指标）；数据集工具链已实现（`train/dataset.py` 校验/统计/分层切分/SFT 导出、`train/sanitize.py` 区域马赛克/模糊+去 EXIF+可选人脸检测、`train/predict.py` 逐张基线预测+断点续跑、`train/evaluate.py` recall/FPR/证据框 IoU 报告，`tests/test_train_dataset.py` 15 项 + `tests/test_train_eval.py` 18 项）；真实数据待本人采集（加分项） |
 | 接官方模型 API（MAP 平台，绑定设备领取额度） | ✅ | 2026-12-21 设备绑定完成（`/root/.config/modelbest/`），凭据拷到本机 `.tmp/modelbest/`（不入库）；Agent 新增 `agent/llm/map_sign.py` 设备 P-256 签名并接入 `OpenAICompatClient`；实测 `/v1/models` 10 个模型、`MiniCPM5-15B-A2.5B` 对话与 `tool_calls`、`MiniCPM-V-4.7-1B` 视觉复核、`MiniCPM-OCR-1.0` OCR 脱敏；配额与限流待确认 |
 | 初审材料与投稿作战包 | ✅ | `docs/submission.md`（可粘贴文案、三条硬验收自检表、投稿前清单）+ `docs/video-script.md`（4 分钟分镜） |
 
@@ -55,7 +55,7 @@
 
 | 任务 | 状态 | 备注 |
 | --- | --- | --- |
-| MiniCPM-V LoRA 训练与评测 | ⬜ | 3090；数据与脚本放 `train/` |
+| MiniCPM-V LoRA 训练与评测 | 🟡 | 3090；离线工具链已就绪并单测 33 项（`train/`：标注校验、脱敏去 EXIF、800/300 固定切分、SFT 导出、基线预测、评测报告，命令见 `train/README.md`）；剩人工：本人采集 800+300 张、许可确认、3090 上训练与量化后上板 |
 | 技能自演化闭环上板验证 | 🟡 | 模拟器已验证升版、回滚、连续失败转人工；`board_demo` 已接自评升版后自动用新版重试一次（`tests/test_board_demo.py` 8 项）；真实实板「首次失败→新版成功」待彩排补录 |
 | 异常告警链路（门控→复核→分级推送→语音确认） | 🟡 | 接收端与模拟器已验证（含端侧→Agent 的 HTTP 回路测试）；2026-12-25 已实测分段耗时（板端 `/health` 0.019s、取帧 0.063s、门控 4.62 帧/秒、真实 `MiniCPM-V-4.7-1B` 复核均值 1.128s，`demo/latency-eval-20261225.json`；接收复核 `Ingest.handle` 均值 2.127s、3 次 `normal/info` 并落通知，`demo/latency-eval-20261225-ingest.json`）；同日实板→PC 真实 HTTP 链路（StubHAL 模拟门控触发）跑通上传→拉帧→真实复核→通知，含离线入队与恢复补传；分级推送已支持可选手机 webhook（远程失败降级不阻塞本地通知）；剩余：真机物理触发、语音确认、完整端到端计时与真实手机通道待彩排补测 |
 | 场景 2 定时执行验证 | ✅ | `agent/scheduler.py` + CLI `schedule`（`--list`/`--now`/`--dry-run`/`--force`/`--watch`/`--interval`/`--max-ticks`）：cron 到点自动执行、每技能每分钟槽最多一次、状态原子落 `data/schedule_state.json` 重启不重复、无到点不建 Runtime、单技能异常不阻塞同分钟其他技能；`tests/test_scheduler.py` 8 项；2026-12-25 临时数据目录端到端：`--now 2026-12-26T08:00` 执行成功 → 同分钟再查跳过 → `--force` 重跑 → `--list` 下次 12-27 08:00 → `--watch --max-ticks 2` 正常退出；模拟器场景内仍按固定时间手动执行 |
@@ -84,6 +84,6 @@
 4. 板端语音/ASR 依赖 `tts_url` / `asr_url` 的 OpenAI 兼容端点，官方模型列表已确认；板上 `firmware/hal.py` 目前是 plain Bearer，用设备绑定 key 需补 P-256 请求签名（Agent 侧 `agent/llm/map_sign.py` 已验证可用）；初审播报已改走 PC 代理 VoxCPM2 → `speaker/play_wav`（实板验证），板端原生签名端点留到后续；触摸左键/超时已实测，右键与 IMU 轻敲仅单测/假设备，门控阈值待板测。
 5. 真实模型的证据区域不做像素校验（`verified: None`），只有模拟器的替身会逐帧比对；上板后如需强校验要另做。
 6. 记忆检索用本地字符 n-gram 嵌入，够排先后但不是语义模型；换 bge-small 只需实现 `Embedder`。
-7. 采集规范已定（`train/README.md`），脱敏/标注/训练/评测脚本还没写；官方 API 免部署后这些是加分项。
+7. ~~采集规范已定（`train/README.md`），脱敏/标注/训练/评测脚本还没写~~ 2026-12-25 已解决离线工具链部分：`train/dataset.py`（校验/统计/分层切分/SFT 导出）、`train/sanitize.py`（`redact` 框马赛克/模糊、可选 OpenCV 人脸、去 EXIF、拒绝覆盖原图）、`train/predict.py`（视觉模型逐张预测、归一化 xywh→像素 xyxy、`inconclusive` 不算异常、单张失败记 `error`、`--resume` 续跑）、`train/evaluate.py`（recall/FPR/证据框 IoU、按 kind 拆解、失败样例、`--strict`），CLI 入口齐全，单测 33 项；仍待人工：真实数据采集、许可边界确认、3090 上实际 LoRA 训练与量化上板（官方 API 免部署后这些是加分项）。
 8. `lamp.set` 的板端实现依赖灯光网关选型，通道未定前只能在模拟器与假设备上验证。
 9. Agent 设备签名依赖本机 `openssl` 命令行与准确的系统时间（签名 60s 有效、允许 10s 未来偏差）；`MiniCPM-OCR-1.0` 实测返回 Markdown 标题/纯文本键值行而非 JSON，`agent/cloud.py` 已兼容键值行与药名标题兜底；`MiniCPM-OCR-Jev` 对合成测试卡返回 400 content_policy_violation，换用前需复核。

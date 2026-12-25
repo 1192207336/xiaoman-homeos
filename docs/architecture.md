@@ -21,7 +21,8 @@
 | `agent/` | 大脑：规划、工具、技能、记忆、纠错、回放、自评、问答、事件接收 | `planner.py` `tools/` `skills.py` `memory.py` `corrections.py` `replay.py` `review.py` `qa.py` `teach.py` `ingest.py` `cli.py` `scheduler.py` `notify.py` |
 | `sim/` | 模拟器：合成帧 + 带像素校验的云端替身，八个场景端到端 | `world.py` `camera.py` `backends.py` `run_scenarios.py` |
 | `skills/` | 技能模板（YAML，运行时转 JSON 版本化存储） | `night_check.yaml` `find_charger.yaml` |
-| `tests/` | 单测 + 板端契约测试 + 事件接收 + 纠错回放 + 底盘测试 | `test_core.py` `test_agent_loop.py` `test_device_contract.py` `test_ingest.py` `test_corrections_replay.py` `test_chassis.py` `test_maix_hal.py` `test_scheduler.py` `test_notify.py` |
+| `tests/` | 单测 + 板端契约测试 + 事件接收 + 纠错回放 + 底盘测试 + 数据集工具链 | `test_core.py` `test_agent_loop.py` `test_device_contract.py` `test_ingest.py` `test_corrections_replay.py` `test_chassis.py` `test_maix_hal.py` `test_scheduler.py` `test_notify.py` `test_train_dataset.py` `test_train_eval.py` |
+| `train/` | 自建数据集工具链与规范（加分项）：标注校验/统计/分层切分/SFT 导出、脱敏去 EXIF、基线预测、评测报告 | `dataset.py` `sanitize.py` `predict.py` `evaluate.py` `README.md` |
 
 ## 工具层：唯一的安全边界
 
@@ -75,6 +76,8 @@
 `agent/scheduler.py` 是本地定时调度：发现 `trigger.type=schedule` 且 cron 合法的技能，按分钟槽（`YYYY-MM-DDTHH:MM`）判断是否到点；每个技能每个槽最多执行一次（`--force` 可忽略记录重跑），已触发状态原子写入 `data/schedule_state.json`，重启不重复触发。无到点技能时不创建 `Runtime`；同一分钟内多个技能各自执行，单个异常只记在该技能条目里并照样占槽，不影响其他技能。`tick()` 单次检查，`watch()` 常驻轮询并容忍单轮异常；CLI 为 `python -m agent.cli schedule`（`--list` / `--now` / `--dry-run` / `--force` / `--watch` / `--interval` / `--max-ticks` / `--state`）。`tests/test_scheduler.py` 8 项。
 
 `agent/notify.py` 是可选手机推送通道：`notify.push` 始终向 `data/notifications.jsonl` 追加记录；配置 `notify.webhook_url` 时按 `notify.webhook_format`（`generic` / `ntfy` / `serverchan` / `wecom`）POST 远程通知，`notify.webhook_token` 用于 Bearer 鉴权。远程超时、连接失败、HTTP 非 2xx 或厂商返回码非 0 只记入返回值的 `remote` 与本地记录的 `remote` 字段（错误信息脱敏，不回显 URL/key），工具仍返回 `pushed: true` 且不抛错，避免重试导致本地重复通知。CLI 为 `python -m agent.cli notify --title ... --body ...`（远程配置且失败时退出码 1）。`tests/test_notify.py` 9 项（四格式 + 失败降级 + 配置/环境变量 + CLI）。
+
+`train/` 是自建数据集工具链（加分项，当前无真实数据与权重）：`train/dataset.py` 校验标注 JSONL（字段白名单、`images/<preset>/<file>` 相对路径、`abnormal` 与 `kind` 一致性、像素 xyxy 框、重复 file，可选 `--check-images` 查图与边界）、统计机位/类别、按 `(preset, kind)` 分层确定性切分 800/300（每组至少 1 张进测试）、导出 `{image, prompt, answer}` SFT 中间格式（证据框转归一化 xywh）；`train/sanitize.py` 按 `redact` 框马赛克或模糊、可选 OpenCV Haar `--auto-face`、统一重建像素去 EXIF、拒绝覆盖原图；`train/predict.py` 逐张调用 `LLMCloud.vision_judge(evidence=True)`，把归一化 xywh 转像素 xyxy，`inconclusive=true` 不计异常，单张失败记 `error` 不中断，`--resume` 按 `file` 续跑，`--dry-run` 只校验标注与图片；`train/evaluate.py` 校验预测覆盖测试集且无多余文件，计算 recall（≥0.90）、FPR（≤0.10）、GT 带框异常样本的证据框最大 IoU 均值（≥0.50，缺分母判未达标），输出按 kind 拆解、混淆计数、失败样例表与 Markdown/JSON 报告，`--strict` 未达标返回 1。`tests/test_train_dataset.py` 15 项 + `tests/test_train_eval.py` 18 项。
 
 ### 纠错即学习
 
