@@ -20,7 +20,7 @@
 | 板端工具服务与契约 | ✅ | `firmware/hal.py` `firmware/harness_server.py` `tests/test_device_contract.py`（含 `lamp/set` 路由） |
 | 联动灯光（第五场景） | 🟡 | `lamp.set` 工具 + 条件校验 + 模拟器回路已通；**真实灯控网关待接**（米家 / Home Assistant / 红外） |
 | 板端语音 / IMU / 预装检测 / GPIO 接线 | ✅ | `MaixHAL` 2026-12-21 实板核对：IMU（LSM6DSOW，m/s² 已归一到 g）、音频共用单 Recorder、YOLO11/YOLOv5 可加载、PWM B2/B3、中文字体、屏幕（需先停 `launcher`）；`tests/test_maix_hal.py` 41 项；TTS/ASR 端点与 `gpio_pins` 待填 |
-| 独立单测套件 | ✅ | `python -m unittest discover -s tests`（282 项） |
+| 独立单测套件 | ✅ | `python -m unittest discover -s tests`（290 项） |
 | 采集 800 张并定标注规范 | 🟡 | 采集与标注规范 v1 已定（`train/README.md`：800+300、7 类标签、脱敏与指标）；数据待采（加分项） |
 | 接官方模型 API（MAP 平台，绑定设备领取额度） | ✅ | 2026-12-21 设备绑定完成（`/root/.config/modelbest/`），凭据拷到本机 `.tmp/modelbest/`（不入库）；Agent 新增 `agent/llm/map_sign.py` 设备 P-256 签名并接入 `OpenAICompatClient`；实测 `/v1/models` 10 个模型、`MiniCPM5-15B-A2.5B` 对话与 `tool_calls`、`MiniCPM-V-4.7-1B` 视觉复核、`MiniCPM-OCR-1.0` OCR 脱敏；配额与限流待确认 |
 | 初审材料与投稿作战包 | ✅ | `docs/submission.md`（可粘贴文案、三条硬验收自检表、投稿前清单）+ `docs/video-script.md`（4 分钟分镜） |
@@ -41,7 +41,7 @@
 | 实板+云端分段耗时实测 | ✅ | `agent/latency_eval.py` 实测 `/health`、`camera.capture`（含帧下载）、门控检查速率与真实 `vision.judge`，输出样本与均值/区间，门控未启动仅记跳过原因；`--ingest` 在临时数据目录调用真实 `Ingest.handle`（包校验→帧落盘→真实复核→`notify.push`→`ingest.jsonl`），不污染主 `data_dir`；`tests/test_latency_eval.py` 15 项；2026-12-25 实板+真实 `MiniCPM-V-4.7-1B`：`/health` 0.019s、取帧 0.063s（0.041–0.083s）、门控 4.62 帧/秒（10.1s/47 帧）、`vision.judge` 1.128s（3 次 0.918–1.470s，3/3 带 bbox；另一次 2.855s 触发裁剪复核并命中），取帧+视觉复核 1.191s；接收复核 `Ingest.handle` 2.127s（3 次 1.078–3.731s，3 次 `normal/info` 并落通知），取帧+接收复核 2.186s；均不含规划/屏幕/播报（接收复核另不含板端 HTTP 上传）；报告 `demo/latency-eval-20261225.json`、`demo/latency-eval-20261225-ingest.json` |
 | 找物彩排自评升版自动重试 | ✅ | `agent/board_demo.py` 首次未达成功且自评升版时自动加载新版技能重跑（默认最多 1 次，`--max-retries 0` 关闭；连续两次失败转 `needs_human_confirm` 后停止；最终执行与自评均为 `success` 才返回 0）；`tests/test_board_demo.py` 8 项；真实实板「首次失败→新版成功」待彩排补录 |
 | 端侧事件包上传待传队列与补传 | ✅ | `firmware/main.py` POST 失败的事件包进 `spool/pending.jsonl`，主循环按 `upload_retry_s`（默认 5s）FIFO 补传；有积压时新包排队；原子重写、清空删除、坏行跳过；重启续传且不重复写 spool；`/gate/stats` 新增 `pending_uploads/upload_ok/upload_failed/upload_retried`；`tests/test_spool_retry.py` 5 项（上传失败→补传成功、持续失败保留队列、重启续传、无 `upload_url` 不生成队列、坏行跳过与部分送达）；2026-12-25 已同步板端并重启 harness，`GET /gate/stats` 返回新字段；同日板端 StubHAL 模拟门控触发 + PC 真实接收端实测：离线 POST 超时入队 `pending.jsonl`，接收端恢复后板端空闲循环自动补传成功、队列清空，Agent 侧落 2 条接收记录与 2 条通知（真实 HTTP 与真实模型；真机物理触发待现场） |
-| 定时吃药提醒（本地闭环） | ✅ | 「每天早上 8 点提醒我吃药」→ `daily_med_reminder`（cron 08:00，屏幕+播报+通知，不依赖相机/云台/云端）；2026-12-25 实板播报已验证（PC 代理 VoxCPM2 与预录兜底），手机推送通道待补测 |
+| 定时吃药提醒（本地闭环） | ✅ | 「每天早上 8 点提醒我吃药」→ `daily_med_reminder`（cron 08:00，屏幕+播报+通知，不依赖相机/云台/云端）；2026-12-25 实板播报已验证（PC 代理 VoxCPM2 与预录兜底）；本地定时调度 `schedule` 到点自动触发（同分钟去重、重启续传）；手机推送通道待补测 |
 | 灯光网关对接（`lamp_gateway`） | ⬜ | 通道待定（米家 / Home Assistant / 红外）；未配时板端报 501，Agent 侧降级为人工确认 |
 | 把工具注册进官方 CPM Harness | ⏳ | 官方预装 Agent Runtime 支持扩展工具与 Skill；接口待查《松果 CAM 使用手册》 |
 | 端侧模型部署 v1 | ⬜ | 加分项；部署后填 `detect_model`，门控从两路投票升到三路 |
@@ -58,7 +58,7 @@
 | MiniCPM-V LoRA 训练与评测 | ⬜ | 3090；数据与脚本放 `train/` |
 | 技能自演化闭环上板验证 | 🟡 | 模拟器已验证升版、回滚、连续失败转人工；`board_demo` 已接自评升版后自动用新版重试一次（`tests/test_board_demo.py` 8 项）；真实实板「首次失败→新版成功」待彩排补录 |
 | 异常告警链路（门控→复核→分级推送→语音确认） | 🟡 | 接收端与模拟器已验证（含端侧→Agent 的 HTTP 回路测试）；2026-12-25 已实测分段耗时（板端 `/health` 0.019s、取帧 0.063s、门控 4.62 帧/秒、真实 `MiniCPM-V-4.7-1B` 复核均值 1.128s，`demo/latency-eval-20261225.json`；接收复核 `Ingest.handle` 均值 2.127s、3 次 `normal/info` 并落通知，`demo/latency-eval-20261225-ingest.json`）；同日实板→PC 真实 HTTP 链路（StubHAL 模拟门控触发）跑通上传→拉帧→真实复核→通知，含离线入队与恢复补传；剩余：真机物理触发、语音确认与完整端到端计时待彩排补测 |
-| 场景 2 定时执行验证 | ⬜ | 模拟器已验证 cron 解析与次日复判 |
+| 场景 2 定时执行验证 | ✅ | `agent/scheduler.py` + CLI `schedule`（`--list`/`--now`/`--dry-run`/`--force`/`--watch`/`--interval`/`--max-ticks`）：cron 到点自动执行、每技能每分钟槽最多一次、状态原子落 `data/schedule_state.json` 重启不重复、无到点不建 Runtime、单技能异常不阻塞同分钟其他技能；`tests/test_scheduler.py` 8 项；2026-12-25 临时数据目录端到端：`--now 2026-12-26T08:00` 执行成功 → 同分钟再查跳过 → `--force` 重跑 → `--list` 下次 12-27 08:00 → `--watch --max-ticks 2` 正常退出；模拟器场景内仍按固定时间手动执行 |
 | 板端 TTS/ASR 接官方 API | ⬜ | 模型列表已确认 `VoxCPM2` 等；`firmware/hal.py` 目前只带 plain Bearer，设备级 key 需补 P-256 签名（Agent 侧实现可参考 `agent/llm/map_sign.py`，板上可用官方 `map_demos`），若官方另发普通 audio key 则直接填 `tts_api_key`/`asr_api_key` |
 
 ## W4 · 01-02 ~ 01-08

@@ -344,6 +344,72 @@ def cmd_ingest(args: argparse.Namespace) -> int:
     return 0
 
 
+def _format_schedule_item(item: Dict[str, Any]) -> str:
+    if item.get("error") and not item.get("skill_id"):
+        return "调度失败：%s" % item["error"]
+    head = "[%s] %s v%s（cron %s）" % (str(item.get("slot", ""))[-5:],
+                                      item.get("skill_id", ""),
+                                      item.get("version", "?"),
+                                      item.get("cron", ""))
+    if not item.get("executed"):
+        return head + " → 到点（未执行）"
+    if item.get("error"):
+        return head + " → 执行异常：%s" % item["error"]
+    tail = "status=%s 自评=%s" % (item.get("status") or "-", item.get("eval") or "-")
+    if item.get("upgraded"):
+        tail += " 升到 v%s" % item.get("version_after")
+    return head + " → " + tail
+
+
+def cmd_schedule(args: argparse.Namespace) -> int:
+    from . import scheduler
+
+    cfg = Config.load(Path(args.config) if args.config else None)
+    if args.list:
+        now = datetime.fromisoformat(args.now) if args.now else datetime.now()
+        items = scheduler.upcoming(SkillStore(cfg.skills_dir), now)
+        if not items:
+            print("没有已注册的定时技能（trigger.type=schedule）")
+            return 0
+        print("已注册定时技能（当前 %s）：" % now.replace(microsecond=0).isoformat())
+        for it in items:
+            print("  %-22s v%d  cron %-12s 下次 %s"
+                  % (it["skill_id"], it["version"], it["cron"], it["next_at"] or "-"))
+        return 0
+
+    state_path = Path(args.state) if args.state else None
+    factory = lambda now: Runtime(cfg, now=now)
+    if args.watch:
+        print("定时调度已启动：每 %.1fs 检查一次（Ctrl+C 退出）" % args.interval)
+
+        def on_tick(now, results):
+            for item in results:
+                print("%s %s" % (now.replace(microsecond=0).isoformat(),
+                                 _format_schedule_item(item)), flush=True)
+
+        try:
+            scheduler.watch(cfg, factory, interval_s=args.interval,
+                            max_ticks=args.max_ticks, state_path=state_path,
+                            on_tick=on_tick)
+        except KeyboardInterrupt:
+            print("\n已退出定时调度")
+        return 0
+
+    now = datetime.fromisoformat(args.now) if args.now else datetime.now()
+    results = scheduler.tick(cfg, now, runtime_factory=factory, state_path=state_path,
+                             force=args.force, dry_run=args.dry_run)
+    if not results:
+        print("当前 %s 没有到点的定时技能" % now.replace(microsecond=0).isoformat())
+        return 0
+    ok = True
+    for item in results:
+        print(_format_schedule_item(item))
+        if item.get("executed") and (item.get("error")
+                                     or item.get("status") != "success"):
+            ok = False
+    return 0 if ok else 1
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="xiaoman", description="小满 · 会成长的具身家庭 OS")
     p.add_argument("--config", help="配置文件路径，默认仓库根 config.json")
@@ -362,6 +428,17 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument("skill_id")
     r.add_argument("--now", help="指定执行时间（ISO），用于复现定时任务")
     r.set_defaults(func=cmd_run)
+
+    sc = sub.add_parser("schedule", help="定时调度：cron 到点自动执行已注册技能")
+    sc.add_argument("--now", help="指定检查时间（ISO），用于复现")
+    sc.add_argument("--list", action="store_true", help="列出定时技能与下次触发时间")
+    sc.add_argument("--watch", action="store_true", help="常驻循环，按 --interval 秒轮询")
+    sc.add_argument("--interval", type=float, default=5.0, help="常驻轮询间隔秒（默认 5）")
+    sc.add_argument("--max-ticks", type=int, help="常驻最多检查几轮（演示/测试用）")
+    sc.add_argument("--dry-run", action="store_true", help="只列出到点技能，不执行")
+    sc.add_argument("--force", action="store_true", help="忽略本时间槽已触发记录再执行一次")
+    sc.add_argument("--state", help="调度状态文件路径（缺省 data/schedule_state.json）")
+    sc.set_defaults(func=cmd_schedule)
 
     a = sub.add_parser("ask", help="回溯问答")
     a.add_argument("question")
