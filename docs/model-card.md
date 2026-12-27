@@ -5,8 +5,8 @@
 | 角色 | 模型 | 当前实现 | 说明 |
 | --- | --- | --- | --- |
 | 规划与工具调用 | `MiniCPM5-15B-A2.5B` | `OpenAICompatClient`（+ MAP 设备签名）/ `ScriptedClient`（离线替身） | 2026-12-21 真实 API 对话与 `tool_calls` 解析已验证；离线替身只按脚本吐工具调用，**不模拟模型能力** |
-| 场景理解与异常复核 | `MiniCPM-V-4.7-1B`（可选 `MiniCPM-V-4.7-35B-A3B`） | `LLMCloud` / `SimCloud`（带像素校验） | 2026-12-21 真实调用返回 JSON 复核与 evidence；全图无有效框或 inconclusive 时自动裁四角放大 2 倍重问并把框映射回原图（实测找回贴左下角的剃须刀）；替身读世界状态并逐帧比对，真实模型的证据区域不做像素校验 |
-| 票据字段抽取 | `MiniCPM-OCR-1.0` | `LLMCloud` | 2026-12-21 真实调用返回纯文本键值行；2026-12-25 药盒探针实测常返回 Markdown 标题 + `字段：值` 行，`agent/cloud.py` 兼容 JSON、键值行与药盒标题兜底（标题映射为药名），入库前经 `agent/privacy.py` 脱敏 |
+| 场景理解与异常复核 | `MiniCPM-V-4.7-1B`（可选 `MiniCPM-V-4.7-35B-A3B`） | `LLMCloud` / `SimCloud`（带像素校验） | 2026-12-21 真实调用返回 JSON 复核与 evidence；全图无有效框或 inconclusive 时四角都裁开放大 2 倍重问，按证据标签命中原问题关键词、结论文本、置信度选最佳候选并映射回原图（实测找回贴左下角的剃须刀；2026-12-26 改为四角全查，避免首个误命中挡住其他边缘目标）；替身读世界状态并逐帧比对，真实模型的证据区域不做像素校验 |
+| 票据字段抽取 | `MiniCPM-OCR-1.0` | `LLMCloud` | 2026-12-21 真实调用返回纯文本键值行；2026-12-25 药盒探针实测常返回 Markdown 标题 + `字段：值` 行，`agent/cloud.py` 兼容 JSON、键值行与药盒标题兜底（标题映射为药名），入库前经 `agent/privacy.py` 脱敏；2026-12-25 增加整图 + 多裁切（中间/中下/中带/中下带）全问并按剂型/长度/非空字段选优，2026-12-26 实拍近景稳定读出「非布司他片」；`_extract_json` 加固括号配平与缺逗号/冒号/串内换行/尾逗号等坏 JSON 修复 |
 | 语音交互 / 播报 | `VoxCPM2` / `MiniCPM-o-4.5-Realtime` | `LLMCloud`（PC 代理）/ 板端预录兜底 | 2026-12-25 实板验证：`VoxCPM2` 经 PC 代理合成 WAV 并下发板端 `speaker/play_wav` 播放，失败退回预录/板端 TTS；板端原生 `tts_url` / `asr_url` 仍为 plain Bearer，`MiniCPM-o-4.5-Realtime` 与 ASR 未接 |
 | 端侧关键事件预筛 | 板上预装 YOLO11n（`/root/models/yolo11n.mud`，可选 `yolov5s.mud`） | `MaixHAL.detect` | 2026-12-21 实板加载与 `detect()` 跑通（镜头被保护膜挡住时 0 检出）；不够再自训 |
 | 记忆检索嵌入 | 待定（bge-small 之类） | `HashEmbedder`（本地字符 n-gram，384 维） | 够排先后，不是语义模型；换模型只需实现 `Embedder` |

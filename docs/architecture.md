@@ -134,7 +134,7 @@
 ## 药盒防误服与批量评测
 
 - `agent/med.py`：OCR 字段归一、药名/剂量比对与 fail-safe 判定（药名缺失、过短或剂量未命中 → `uncertain`），并生成结果卡与播报话术。
-- `agent/med_demo.py`：实板闭环编排——取帧 → `MiniCPM-OCR-1.0` → 规则核验 → 板端红/绿主题卡 + VoxCPM2 播报 → 触摸/IMU/超时确认 → SQLite `med_logs`/`events`（字段脱敏）。
+- `agent/med_demo.py`：实板闭环编排——取帧 → `MiniCPM-OCR-1.0` → 规则核验 → 板端红/绿主题卡 + VoxCPM2 播报 → 触摸/IMU/超时确认 → SQLite `med_logs`/`events`（字段脱敏）。2026-12-26 起 `build_alert` 把红卡（拿错/无法确认）映射为 `urgent`、黄卡（核对通过但未确认服药）映射为 `warn`，经 `notify.push` 同步落本地 jsonl 与远程通道（Server酱实板验证），绿卡确认不推送。药盒 OCR 为整图 + 4 块裁切（中间/中下/中带/中下带）全问选优；`_extract_json` 括号配平并修复常见坏 JSON。
 - `agent/med_eval.py`：读评测清单 JSON（`cases` 支持 `repeat` 展开），逐次调用 OCR 与同一套规则核验，输出 `summary`（`total/ok/failed/accuracy/ocr_errors/mean_latency_s/by_expect_verdict/by_condition/by_box`）及逐次 `results`；`correct = verdict == expect_verdict and not ocr_error`，OCR 异常不冒充正确，识别字段经 `redact_fields` 脱敏后落盘。
 
 ## 后端可插拔
@@ -143,7 +143,7 @@
 | --- | --- | --- |
 | 大脑 | `ScriptedClient`（按脚本吐工具调用，`offline=True`） | `OpenAICompatClient`（urllib + 退避重试 + 视觉 data URL） |
 | 身体 | `SimBackend`（合成帧、故障注入） | `DeviceBackend`（HTTP → harness） |
-| 云端理解 | `SimCloud`（读世界状态 + 逐帧像素校验证据） | `LLMCloud`（JSON 契约提示词；真实模型证据标 `verified: None`；无有效框时自动裁四角放大复核并把框映射回原图） |
+| 云端理解 | `SimCloud`（读世界状态 + 逐帧像素校验证据） | `LLMCloud`（JSON 契约提示词；真实模型证据标 `verified: None`；无有效框时四角都放大复核，按目标关键词与置信度选最佳并映射回原图；药盒 OCR 整图 + 4 裁切选优；坏 JSON 自动修复） |
 
 `SimCloud` 不是把答案写死：证据区域要拿回合成帧上做颜色比对，被遮挡就如实给低置信度与 `inconclusive`。
 

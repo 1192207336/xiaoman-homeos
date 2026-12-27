@@ -247,7 +247,7 @@ class VisionRecheckTest(unittest.TestCase):
         client = _StagedClient([_NEG, _HIT])
         cloud = LLMCloud(client, vision_model="MiniCPM-V-4.7-1B")
         out = cloud.vision_judge("有没有剃须刀？", [_make_frame(self.tmp)], evidence=True)
-        self.assertEqual(len(client.calls), 2)
+        self.assertEqual(len(client.calls), 5)
         self.assertIn("左下角附近裁出的局部放大图", client.calls[1][0])
         self.assertEqual(out["confidence"], 0.8)
         self.assertEqual(out["evidence"][0]["bbox"], [0.055, 0.725, 0.165, 0.165])
@@ -255,7 +255,26 @@ class VisionRecheckTest(unittest.TestCase):
         self.assertEqual(out["evidence"][0]["frame_id"], "f1")
         self.assertEqual(out["recheck"]["hit"], True)
         self.assertEqual(out["recheck"]["region"], "左下角")
-        self.assertEqual(out["recheck"]["regions_tried"], ["左下角"])
+        self.assertEqual(out["recheck"]["regions_tried"],
+                         ["左下角", "右下角", "左上角", "右上角"])
+
+    def test_recheck_prefers_corner_matching_target_over_first_hit(self):
+        white = ('{"conclusion": "左下角附近疑似白色容器，可能含红色药瓶",'
+                 ' "description": "位于左下角", "abnormal": false,'
+                 ' "confidence": 0.8, "inconclusive": false,'
+                 ' "evidence": [{"label": "白色容器", "bbox": [0.1, 0.5, 0.3, 0.3]}]}')
+        red = ('{"conclusion": "右上角有红色药瓶", "description": "位于右上角边缘",'
+               ' "abnormal": false, "confidence": 0.7, "inconclusive": false,'
+               ' "evidence": [{"label": "红色药瓶", "bbox": [0.2, 0.2, 0.4, 0.4]}]}')
+        client = _StagedClient([_NEG, white, _NEG, _NEG, red])
+        cloud = LLMCloud(client, vision_model="MiniCPM-V-4.7-1B")
+        out = cloud.vision_judge("画面里有没有红色药瓶？在什么位置？",
+                                 [_make_frame(self.tmp)], evidence=True)
+        self.assertEqual(len(client.calls), 5)
+        self.assertEqual(out["recheck"]["hit"], True)
+        self.assertEqual(out["recheck"]["region"], "右上角")
+        self.assertEqual(out["evidence"][0]["label"], "红色药瓶")
+        self.assertEqual(out["evidence"][0]["bbox"], [0.56, 0.11, 0.22, 0.22])
 
     def test_all_four_corners_miss_keeps_original_conclusion(self):
         client = _StagedClient([_NEG])

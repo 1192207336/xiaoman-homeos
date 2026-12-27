@@ -340,6 +340,39 @@ def _has_bbox_evidence(result: Dict[str, Any]) -> bool:
                for ev in result.get("evidence") or [])
 
 
+_QUESTION_STOP_PHRASES = (
+    "在什么位置", "什么位置", "在哪里", "在哪儿", "哪里", "哪儿", "在哪",
+    "画面里", "画面", "有没有", "有没", "帮我", "看看", "找一下", "找找",
+    "请问", "一下", "我的", "位置", "吗", "呢", "的", "里",
+    "？", "?", "。", "，", ",", "！", "!", "：", ":",
+)
+_EN_QUESTION_WORDS = frozenset(("the", "is", "are", "where", "there", "what", "any", "in", "on", "at"))
+
+
+def _question_tokens(question: str) -> List[str]:
+    text = str(question or "")
+    for stop in sorted(_QUESTION_STOP_PHRASES, key=len, reverse=True):
+        text = text.replace(stop, " ")
+    tokens: List[str] = []
+    for word in re.findall(r"[A-Za-z0-9]{2,}", text):
+        low = word.lower()
+        if low not in _EN_QUESTION_WORDS:
+            tokens.append(low)
+    tokens.extend(re.findall(r"[\u4e00-\u9fff]", text))
+    return tokens
+
+
+def _recheck_score(question: str, labels: List[str], rest: str,
+                   confidence: Any) -> Tuple[int, int, float]:
+    """优先证据标签命中原问题关键词，其次结论文本，最后置信度。"""
+    tokens = set(_question_tokens(question))
+    label_text = " ".join(labels).lower()
+    rest_text = str(rest or "").lower()
+    label_overlap = sum(1 for t in tokens if t in label_text)
+    rest_overlap = sum(1 for t in tokens if t in rest_text)
+    return (label_overlap, rest_overlap, float(confidence or 0.0))
+
+
 class LLMCloud(CloudBackend):
     def __init__(self, client: Any, vision_model: str = "", ocr_model: str = "",
                  tts_model: str = "VoxCPM2"):
@@ -356,11 +389,12 @@ class LLMCloud(CloudBackend):
         return _extract_json(res.content)
 
     def _recheck_crop(self, frame: Dict[str, Any], result: Dict[str, Any]) -> Dict[str, Any]:
-        """全图没给出有效框时，裁四角放大重问；命中则把框映射回原图并替换结论。"""
+        """全图没给出有效框时，四个角都裁开放大重问，按目标关键词与置信度挑最佳候选。"""
         tiles = _crop_tiles(frame.get("path", ""))
         if not tiles:
             return result
         tried: List[str] = []
+        best = None
         for name, (rx, ry, rw, rh), url in tiles:
             tried.append(name)
             prompt = (
@@ -392,20 +426,31 @@ class LLMCloud(CloudBackend):
                     "verified": None,
                     "recheck_region": name,
                 })
-            if mapped:
-                out = dict(result)
-                out.update({
-                    "conclusion": str(raw.get("conclusion", "")),
-                    "description": str(raw.get("description", "")) + "（经%s局部放大复核）" % name,
-                    "abnormal": bool(raw.get("abnormal", False)),
-                    "confidence": float(raw.get("confidence", 0.0) or 0.0),
-                    "inconclusive": False,
-                    "evidence": mapped,
-                    "kind": str(raw.get("kind", result.get("kind", "check"))),
-                    "entity": str(raw.get("entity", result.get("entity", ""))),
-                    "recheck": {"triggered": True, "hit": True, "region": name, "regions_tried": tried},
-                })
-                return out
+            if not mapped:
+                continue
+            rest = "%s %s" % (raw.get("conclusion", ""), raw.get("description", ""))
+            score = _recheck_score(result.get("question", ""),
+                                   [m["label"] for m in mapped], rest,
+                                   raw.get("confidence", 0.0))
+            if best is None or score > best["score"]:
+                best = {"score": score, "region": name, "mapped": mapped, "raw": raw}
+        if best is not None:
+            name = best["region"]
+            mapped = best["mapped"]
+            raw = best["raw"]
+            out = dict(result)
+            out.update({
+                "conclusion": str(raw.get("conclusion", "")),
+                "description": str(raw.get("description", "")) + "（经%s局部放大复核）" % name,
+                "abnormal": bool(raw.get("abnormal", False)),
+                "confidence": float(raw.get("confidence", 0.0) or 0.0),
+                "inconclusive": False,
+                "evidence": mapped,
+                "kind": str(raw.get("kind", result.get("kind", "check"))),
+                "entity": str(raw.get("entity", result.get("entity", ""))),
+                "recheck": {"triggered": True, "hit": True, "region": name, "regions_tried": tried},
+            })
+            return out
         result["recheck"] = {"triggered": True, "hit": False, "regions_tried": tried}
         return result
 
