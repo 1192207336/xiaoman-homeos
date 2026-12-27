@@ -30,7 +30,7 @@ LATER_BUTTON = "稍后提醒"
 
 
 def _rotated_ocr_candidates(frame: Dict[str, Any]):
-    """倾斜药盒整图容易退化成占位符：顺/逆时针转 30° 再试，返回 (候选列表, 临时目录)。"""
+    """倾斜药盒整图容易退化成占位符：顺/逆时针转 25°/35° 再试，返回 (候选列表, 临时目录)。"""
     path = str(frame.get("path") or "")
     if not path or not Path(path).exists():
         return [], None
@@ -43,7 +43,7 @@ def _rotated_ocr_candidates(frame: Dict[str, Any]):
         with Image.open(path) as src:
             base = src.convert("RGB")
         out = []
-        for angle in (30, -30):
+        for angle in (25, 35, -25):
             p = Path(tmp) / ("rot_%s.jpg" % angle)
             base.rotate(angle, expand=True, fillcolor=(255, 255, 255)).save(
                 p, format="JPEG", quality=92)
