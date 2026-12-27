@@ -10,7 +10,9 @@ from __future__ import annotations
 
 import argparse
 import json
+import shutil
 import sys
+import tempfile
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Dict, Optional
@@ -27,26 +29,68 @@ CONFIRM_BUTTON = "已服药"
 LATER_BUTTON = "稍后提醒"
 
 
-def _ocr_medicine(cloud: Any, frame: Dict[str, Any]) -> Dict[str, Any]:
+def _rotated_ocr_candidates(frame: Dict[str, Any]):
+    """倾斜药盒整图容易退化成占位符：顺/逆时针转 30° 再试，返回 (候选列表, 临时目录)。"""
+    path = str(frame.get("path") or "")
+    if not path or not Path(path).exists():
+        return [], None
     try:
-        try:
-            raw = cloud.ocr_extract(frame, MED_OCR_FIELDS, doc_type="medicine")
-        except TypeError:
-            raw = cloud.ocr_extract(frame, MED_OCR_FIELDS)
-        if not isinstance(raw, dict):
-            raise RuntimeError("OCR 返回格式异常")
-        fields = redact_fields({str(k): str(v) for k, v in (raw.get("fields") or {}).items()})
-        return {
-            "fields": fields,
-            "redacted": True,
-            "backend": str(raw.get("backend", "")),
-            "doc_type": str(raw.get("doc_type", "medicine")),
-            "confidence": float(raw.get("confidence", 0.0) or 0.0),
-            "error": "",
-        }
-    except Exception as e:  # OCR 失败按 fail-safe 走 uncertain，不挡住红屏与播报
+        from PIL import Image
+    except Exception:
+        return [], None
+    tmp = tempfile.mkdtemp(prefix="xiaoman_ocr_rot_")
+    try:
+        with Image.open(path) as src:
+            base = src.convert("RGB")
+        out = []
+        for angle in (30, -30):
+            p = Path(tmp) / ("rot_%s.jpg" % angle)
+            base.rotate(angle, expand=True, fillcolor=(255, 255, 255)).save(
+                p, format="JPEG", quality=92)
+            cand = dict(frame)
+            cand["path"] = str(p)
+            out.append((cand, angle))
+        return out, tmp
+    except Exception:
+        shutil.rmtree(tmp, ignore_errors=True)
+        return [], None
+
+
+def _ocr_medicine(cloud: Any, frame: Dict[str, Any]) -> Dict[str, Any]:
+    variants, tmp_dir = _rotated_ocr_candidates(frame)
+    last_error = ""
+    try:
+        for cand, angle in [(frame, 0)] + variants:
+            try:
+                try:
+                    raw = cloud.ocr_extract(cand, MED_OCR_FIELDS, doc_type="medicine")
+                except TypeError:
+                    raw = cloud.ocr_extract(cand, MED_OCR_FIELDS)
+                if not isinstance(raw, dict):
+                    raise RuntimeError("OCR 返回格式异常")
+                fields = redact_fields({str(k): str(v) for k, v in (raw.get("fields") or {}).items()})
+                if not any(str(v).strip() for v in fields.values()):
+                    last_error = last_error or "OCR 未识别到药名"
+                    continue
+                out = {
+                    "fields": fields,
+                    "redacted": True,
+                    "backend": str(raw.get("backend", "")),
+                    "doc_type": str(raw.get("doc_type", "medicine")),
+                    "confidence": float(raw.get("confidence", 0.0) or 0.0),
+                    "error": "",
+                }
+                if angle:
+                    out["rotated_deg"] = angle
+                return out
+            except Exception as e:
+                last_error = "%s: %s" % (type(e).__name__, e)
+        # OCR 失败按 fail-safe 走 uncertain，不挡住红屏与播报
         return {"fields": {}, "redacted": True, "backend": "", "doc_type": "medicine",
-                "confidence": 0.0, "error": "%s: %s" % (type(e).__name__, e)}
+                "confidence": 0.0, "error": last_error or "OCR 未识别到药名"}
+    finally:
+        if tmp_dir:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
 
 
 def _announce(backend: Any, cloud: Any, text: str) -> Dict[str, Any]:

@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import base64
 import json
+import socket
 import time
 import urllib.error
 import urllib.request
@@ -15,6 +16,22 @@ from .base import ChatResult, LLMError, LLMUnavailable, ToolCall
 from .map_sign import SignatureError
 
 _RETRYABLE_STATUS = {408, 409, 425, 429, 500, 502, 503, 504}
+
+# api.modelbest.cn 同时返回 A 记录和多个不可达的 AAAA；Python 3.9 的
+# socket.create_connection 会按 getaddrinfo 顺序串行连接，先卡在 IPv6 超时上
+# 一分钟，导致 MAP 签名时间戳过期（401 invalid_device_proof）。把 IPv4 排前面、
+# IPv6 留作兜底，相当于标准库版的 Happy Eyeballs 排序。
+if not getattr(socket.getaddrinfo, "_xiaoman_ipv4_first", False):
+    _orig_getaddrinfo = socket.getaddrinfo
+
+    def _ipv4_first_getaddrinfo(*args, **kwargs):
+        infos = _orig_getaddrinfo(*args, **kwargs)
+        v4 = [i for i in infos if i[0] == socket.AF_INET]
+        rest = [i for i in infos if i[0] != socket.AF_INET]
+        return v4 + rest
+
+    _ipv4_first_getaddrinfo._xiaoman_ipv4_first = True  # type: ignore[attr-defined]
+    socket.getaddrinfo = _ipv4_first_getaddrinfo
 
 
 class OpenAICompatClient:
