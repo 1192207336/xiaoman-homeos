@@ -1,0 +1,8 @@
+期望药品：非布司他
+识别结果：药名=香正气水 / 规格用法=（空）
+核验结论：mismatch（药名不符）
+屏幕卡片：theme=danger title=拿错药盒 请勿服用 buttons=[] rendered=True
+语音播报：拿错了，这是香正气水，不是非布司他。请不要服用。 [voxcpm2_online]
+告警推送：color=red level=urgent pushed=True id=4f17a7c7 远程 serverchan ok=True HTTP 200 1421ms
+落库：event_id=1 med_log_id=1 frame=.tmp\board_med_huoxiang4\frames\233424-home-0.jpg
+{"verdict": "mismatch", "expected": "非布司他", "observed_name": "香正气水", "dose": "", "confirmed": false, "source": "not_required", "button": "", "event_id": 1, "med_log_id": 1, "frame_path": ".tmp\\board_med_huoxiang4\\frames\\233424-home-0.jpg"}

@@ -14,7 +14,7 @@
 [![Verified](https://img.shields.io/badge/Verified-%E5%AE%9E%E6%9D%BF%E5%B7%B2%E9%AA%8C%E8%AF%81%20VoxCPM2%20%C2%B7%20OCR%20%C2%B7%20Server%E9%85%B1-5eead4)](#当前进度与已验证事实)
 [![License](https://img.shields.io/badge/License-Apache-2.0-blue)](LICENSE)
 
-[在线项目展示页](https://1192207336.github.io/xiaoman-homeos/) · [初审演示视频草稿（MP4）](https://1192207336.github.io/xiaoman-homeos/assets/initial-review-draft.mp4) · [展示页源码](docs/index.html) · [投稿作战包](docs/submission.md) · [演示视频分镜](docs/video-script.md) · [架构说明](docs/architecture.md) · [GitHub](https://github.com/1192207336/xiaoman-homeos) · [Release 初审版](https://github.com/1192207336/xiaoman-homeos/releases/tag/v1.0.0-initial)
+[在线项目展示页](https://1192207336.github.io/xiaoman-homeos/) · [初审演示视频草稿（MP4）](https://1192207336.github.io/xiaoman-homeos/assets/initial-review-draft.mp4) · [展示页源码](docs/index.html) · [投稿作战包](docs/submission.md) · [演示视频分镜](docs/video-script.md) · [实板红/绿卡证据](demo/board-evidence-20261228/README.md) · [架构说明](docs/architecture.md) · [GitHub](https://github.com/1192207336/xiaoman-homeos) · [Release 初审版](https://github.com/1192207336/xiaoman-homeos/releases/tag/v1.0.0-initial)
 
 </div>
 

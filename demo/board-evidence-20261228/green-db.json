@@ -1,0 +1,40 @@
+{
+  "events": [
+    {
+      "id": 1,
+      "ts": "2026-12-28T00:18:22",
+      "day": "2026-12-28",
+      "room": "home",
+      "kind": "med",
+      "entity": "非布司他",
+      "summary": "已确认服药：非布司他",
+      "confidence": 0.98,
+      "skill_id": "med_box_verify",
+      "result": "confirmed",
+      "frame_path": ".tmp\\board_med_green2\\frames\\001758-home-0.jpg",
+      "bbox": "[]",
+      "ocr_text": "药名=非布司他"
+    }
+  ],
+  "med_logs": [
+    {
+      "id": 1,
+      "ts": "2026-12-28T00:18:22",
+      "day": "2026-12-28",
+      "room": "home",
+      "verdict": "match",
+      "expected": "非布司他",
+      "observed_name": "非布司他",
+      "dose": "",
+      "rule_json": "{\"name\": \"非布司他\", \"aliases\": [\"非布司他\"], \"dose\": \"\", \"dose_aliases\": []}",
+      "ocr_json": "{\"药名\": \"非布司他\"}",
+      "confirmed": 1,
+      "confirm_source": "imu",
+      "confirm_button": "已服药",
+      "spoken_text": "核对通过，这是非布司他。请按医嘱服用，并在屏幕上确认。",
+      "event_id": 1,
+      "frame_path": ".tmp\\board_med_green2\\frames\\001758-home-0.jpg",
+      "skill_id": "med_box_verify"
+    }
+  ]
+}

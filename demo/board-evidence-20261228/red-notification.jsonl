@@ -1,0 +1,1 @@
+{"id": "4f17a7c7", "ts": "2026-12-27T23:34:43", "level": "urgent", "title": "小满药盒告警：拿错药盒", "body": "识别到：香正气水，应为：非布司他。已拦阻未服用，请核对药盒。", "evidence": ["233424-home-0"], "remote": {"channel": "serverchan", "ok": true, "http_status": 200, "latency_ms": 1421}}

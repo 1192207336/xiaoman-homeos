@@ -1,0 +1,9 @@
+期望药品：非布司他
+识别结果：药名=非布司他 / 规格用法=（空）
+核验结论：match（药名命中「非布司他」）
+屏幕卡片：theme=ok title=核对通过：非布司他 buttons=['已服药', '稍后提醒'] rendered=True
+语音播报：核对通过，这是非布司他。请按医嘱服用，并在屏幕上确认。 [voxcpm2_online]
+确认结果：confirmed=True source=imu button=已服药 elapsed=0.16s
+告警推送：无需推送（绿卡已确认）
+落库：event_id=1 med_log_id=1 frame=.tmp\board_med_green2\frames\001758-home-0.jpg
+{"verdict": "match", "expected": "非布司他", "observed_name": "非布司他", "dose": "", "confirmed": true, "source": "imu", "button": "已服药", "event_id": 1, "med_log_id": 1, "frame_path": ".tmp\\board_med_green2\\frames\\001758-home-0.jpg"}

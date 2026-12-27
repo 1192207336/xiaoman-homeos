@@ -1,0 +1,40 @@
+{
+  "events": [
+    {
+      "id": 1,
+      "ts": "2026-12-27T23:34:43",
+      "day": "2026-12-27",
+      "room": "home",
+      "kind": "med_mismatch",
+      "entity": "非布司他",
+      "summary": "拿错药盒：识别到 香正气水，应为 非布司他，已拦阻未服用",
+      "confidence": 0.95,
+      "skill_id": "med_box_verify",
+      "result": "blocked",
+      "frame_path": ".tmp\\board_med_huoxiang4\\frames\\233424-home-0.jpg",
+      "bbox": "[]",
+      "ocr_text": "药名=香正气水"
+    }
+  ],
+  "med_logs": [
+    {
+      "id": 1,
+      "ts": "2026-12-27T23:34:43",
+      "day": "2026-12-27",
+      "room": "home",
+      "verdict": "mismatch",
+      "expected": "非布司他",
+      "observed_name": "香正气水",
+      "dose": "",
+      "rule_json": "{\"name\": \"非布司他\", \"aliases\": [\"非布司他\"], \"dose\": \"\", \"dose_aliases\": []}",
+      "ocr_json": "{\"药名\": \"香正气水\"}",
+      "confirmed": 0,
+      "confirm_source": "not_required",
+      "confirm_button": "",
+      "spoken_text": "拿错了，这是香正气水，不是非布司他。请不要服用。",
+      "event_id": 1,
+      "frame_path": ".tmp\\board_med_huoxiang4\\frames\\233424-home-0.jpg",
+      "skill_id": "med_box_verify"
+    }
+  ]
+}
