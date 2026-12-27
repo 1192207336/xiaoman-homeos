@@ -24,6 +24,7 @@
 | 采集 800 张并定标注规范 | 🟡 | 采集与标注规范 v1 已定（`train/README.md`：800+300、7 类标签、脱敏与指标）；数据集工具链已实现（`train/dataset.py` 校验/统计/分层切分/SFT 导出、`train/sanitize.py` 区域马赛克/模糊+去 EXIF+可选人脸检测、`train/predict.py` 逐张基线预测+断点续跑、`train/evaluate.py` recall/FPR/证据框 IoU 报告，`tests/test_train_dataset.py` 15 项 + `tests/test_train_eval.py` 18 项）；真实数据待本人采集（加分项） |
 | 接官方模型 API（MAP 平台，绑定设备领取额度） | ✅ | 2026-12-21 设备绑定完成（`/root/.config/modelbest/`），凭据拷到本机 `.tmp/modelbest/`（不入库）；Agent 新增 `agent/llm/map_sign.py` 设备 P-256 签名并接入 `OpenAICompatClient`；实测 `/v1/models` 10 个模型、`MiniCPM5-15B-A2.5B` 对话与 `tool_calls`、`MiniCPM-V-4.7-1B` 视觉复核、`MiniCPM-OCR-1.0` OCR 脱敏；配额与限流待确认 |
 | 初审材料与投稿作战包 | ✅ | `docs/submission.md`（可粘贴文案、三条硬验收自检表、投稿前清单）+ `docs/video-script.md`（4 分钟分镜） |
+| 项目展示页与在线托管 | ✅ | `docs/index.html` + `docs/assets/showcase-hero.png`（README 首屏主视觉）；GitHub Pages 已上线 https://1192207336.github.io/xiaoman-homeos/ （Settings→Pages：main `/docs`，`docs/.nojekyll` 关闭 Jekyll 处理） |
 
 ## W2 · 12-19 ~ 12-25
 

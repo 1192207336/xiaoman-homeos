@@ -38,7 +38,7 @@
 
 **作品名称：** 小满 · 会成长的具身家庭 OS
 
-**项目展示页：** `docs/index.html`（一页看懂亮点、四段高光链路、架构、实测数据与路线图，浏览器直接打开；Web 版可开启 GitHub Pages 后访问）
+**项目展示页：** https://1192207336.github.io/xiaoman-homeos/ （GitHub Pages 已上线；源码 `docs/index.html`）
 
 **30 秒电梯演讲：** 家里的摄像头一直在录，却没人看；全传云端又贵又怕隐私。小满只让松果 CAM 盯「值不值得看」，值得看的才交给 MiniCPM 想：MiniCPM-V 指出东西在哪，屏幕就在原图上画红框；MiniCPM-OCR 读出药盒，规则核验后拿错红屏拦阻、对了才让你亲自确认；VoxCPM2 开口播报，Server酱 把告警推到微信。说错一句它会改记忆，做过的任务会自评升版——端侧先看，云端再想，技能越用越熟。
 
@@ -50,7 +50,7 @@
 
 **完成度：** 截至 2026-12-26：不依赖开发板的 Agent 规划闭环、技能库（教学/自评/升版/回滚）、事件记忆库、事件接收端、八场景与纠错/回放、定时吃药提醒与本地定时调度 `schedule`（同分钟去重、重启续传，`tests/test_scheduler.py` 8 项）、可选手机推送通道（`notify.push` 默认落本地 jsonl，配 `notify.webhook_url` 后可推送 generic/ntfy/Server酱/企业微信机器人，远程失败不阻塞主流程，`tests/test_notify.py` 9 项；2026-12-26 已用 Server酱 完成真实手机推送验收：测试通知与药盒红/黄卡告警均 HTTP 200，用户确认微信收到）已完成；验收 51/51、单测 351 项；实板 2026-12-21 完成系统/摄像头出帧/屏幕中文与红框原图结果卡/PWM 通道/触摸设备/IMU/预装 YOLO/音频通路与 `harness_server --with-gate` 联调（镜头膜已取、画面清晰）；2026-12-25 实板完成 PC 代理 VoxCPM2 → 板端播报（流式 WAV 头修复，`speaker/play_wav`）与药盒 OCR 防误服闭环：真实 `MiniCPM-OCR-1.0` 识别布洛芬/维生素C 标签（兼容 Markdown 标题输出），拿错红屏 + 动态语音拦阻并写 `med_mismatch`，拿对绿屏 + 语音、左半触摸 `(126,442)` 确认写 `med`，8 秒超时写 `med_unconfirmed` 不记已服药，OCR 字段脱敏入 `med_logs`；端侧门控采样工具 `agent/gate_eval.py` 实板测得静止桌面 30.2s 检查 139 帧、0 事件包（累计 5048 帧 / 4 事件包，节省 99.9%，`demo/gate-eval-20261225-*.json`）；找物彩排 `board_demo` 续用最新版技能，并在自评升版后自动加载新版重试一次（`--max-retries` 默认 1，`tests/test_board_demo.py` 8 项）；端侧事件包上传失败进 `spool/pending.jsonl` 待传队列，主循环按 `upload_retry_s`（默认 5s）FIFO 自动补传，重启续传且不重复写 spool（`tests/test_spool_retry.py` 5 项）；实板+云端分段耗时实测（`agent.latency_eval.py`，`demo/latency-eval-20261225.json`）：`/health` 0.019s、取帧含下载 0.063s、门控检查 4.62 帧/秒、真实 `MiniCPM-V-4.7-1B` 复核均值 1.128s（3 次 0.918–1.470s，3/3 带 bbox），取帧+复核合计 1.191s；接收复核 `Ingest.handle` 均值 2.127s（3 次 1.078–3.731s，3 次 `normal/info` 并落通知），取帧+接收复核 2.186s（不含板端 HTTP 上传、规划/屏幕/播报，不冒充完整告警端到端；报告 `demo/latency-eval-20261225-ingest.json`）；同日以板端 StubHAL 模拟门控触发 + PC 真实接收端跑通真实 HTTP 事件包链路（含帧地址改写、离线入队与恢复补传，真实 `MiniCPM-V-4.7-1B` 复核并落通知；stub 帧仅验证链路，真机物理触发与语音确认待彩排补测）；同日板端配置持久化 `upload_url=http://10.102.168.100:18090/ingest` 与 `base_url=http://10.102.168.1:8080`（备份保留），重启 harness 后 `/gate/stats` 显示 `upload_url_configured=true`，板到 PC 18090 实测 POST 200，`agent.cli doctor` 对实板 `配置问题：无`；2026-12-25 晚线下验收：用户同意开声后 `audio_volume=20`，实板复验右键「稍后提醒」`(495,391)`、IMU 轻敲 `acc_delta=0.336g`，真实门控触发 4 次并落 `ingest.jsonl` 6 条（3 normal/info + 3 alert/urgent），接收端需带 `XIAOMAN_DEVICE_BACKEND=device` 才能把告警播报下发板端（实测 `mode=voxcpm2_online`、`muted=false`）；2026-12-26 药盒红/黄卡告警接入手机推送并实板验证（Server酱 HTTP 200：红卡拿错 `b743880b`、红卡无法确认 `79087b95`/`c5e34d24`、黄卡未确认服药 `2096303e`）；药盒 OCR 增第 4 块「中下带」裁切（整图 + 4 裁切选优）并加固 `_extract_json` 坏 JSON 修复，近景实拍读出「非布司他片」；找物四角复核改为四角全查并按目标关键词与置信度选最佳候选；全量单测 351 项；官方模型 API 已通过 MAP 设备绑定与设备级 P-256 请求签名接入 Agent，实测 `/v1/models` 10 个模型、`MiniCPM5-15B-A2.5B` 对话与工具调用解析、`MiniCPM-V-4.7-1B` 视觉复核 JSON、`MiniCPM-OCR-1.0` 票据抽取与脱敏、PC 侧 VoxCPM2 出音频并下发板端；板端原生 TTS/ASR 端点尚未接，离线预录 WAV 兜底保留；底盘配件已到货但未接线，TB6612/红外/舵机/实体灯网关未接入，不纳入初审实机演示，相关驱动与模拟器验收保留在仓库；自建数据集离线工具链已就绪（`train/`：标注校验/统计/分层 800/300 切分/SFT 导出、区域马赛克/模糊+去 EXIF 脱敏、视觉模型逐张预测、recall/FPR/证据框 IoU 评测报告，`tests/test_train_dataset.py` 15 项 + `tests/test_train_eval.py` 18 项）；真实数据采集、许可确认、LoRA 训练与量化上板为加分项，初审未做。
 
-**GitHub / 项目链接：** https://github.com/1192207336/xiaoman-homeos （含 README、一页展示页 `docs/index.html`、复现文档、数据卡、模型卡、Release）
+**GitHub / 项目链接：** https://github.com/1192207336/xiaoman-homeos （含 README、一页展示页 `docs/index.html`、复现文档、数据卡、模型卡、Release）　**在线展示页：** https://1192207336.github.io/xiaoman-homeos/
 
 **演示视频 / 截图：** 〔视频链接（无需登录可看，建议 B 站或仓库内 GIF）〕；截图见仓库 `demo/`。
 
