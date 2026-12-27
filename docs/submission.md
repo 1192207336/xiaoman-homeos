@@ -52,7 +52,7 @@
 
 **GitHub / 项目链接：** https://github.com/1192207336/xiaoman-homeos （含 README、一页展示页 `docs/index.html`、复现文档、数据卡、模型卡、Release）　**在线展示页：** https://1192207336.github.io/xiaoman-homeos/
 
-**演示视频 / 截图：** 〔视频链接（无需登录可看，建议 B 站或仓库内 GIF）〕；截图见仓库 `demo/`。
+**演示视频 / 截图：** 初审演示视频预演草稿（2026-12-27，2 分 37 秒，1920×1080 H.264，约 24 MB）：https://1192207336.github.io/xiaoman-homeos/assets/initial-review-draft.mp4 （仓库内 `docs/assets/initial-review-draft.mp4`，无需登录即可在线播放）。旁白由 VoxCPM2 合成；画面为实板原帧 / 本次真实模型返回 / 界面示意，每页如实标注；现场实拍镜头待板子重新上线后补录替换。截图见 `docs/assets/` 与 `demo/`。
 
 **原创声明：** 作品为本人独立开发，所用开源模型、数据集与第三方代码均在仓库注明来源与许可。
 

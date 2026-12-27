@@ -14,7 +14,7 @@
 [![Verified](https://img.shields.io/badge/Verified-%E5%AE%9E%E6%9D%BF%E5%B7%B2%E9%AA%8C%E8%AF%81%20VoxCPM2%20%C2%B7%20OCR%20%C2%B7%20Server%E9%85%B1-5eead4)](#当前进度与已验证事实)
 [![License](https://img.shields.io/badge/License-Apache-2.0-blue)](LICENSE)
 
-[在线项目展示页](https://1192207336.github.io/xiaoman-homeos/) · [展示页源码](docs/index.html) · [投稿作战包](docs/submission.md) · [演示视频分镜](docs/video-script.md) · [架构说明](docs/architecture.md) · [GitHub](https://github.com/1192207336/xiaoman-homeos)
+[在线项目展示页](https://1192207336.github.io/xiaoman-homeos/) · [初审演示视频草稿（MP4）](https://1192207336.github.io/xiaoman-homeos/assets/initial-review-draft.mp4) · [展示页源码](docs/index.html) · [投稿作战包](docs/submission.md) · [演示视频分镜](docs/video-script.md) · [架构说明](docs/architecture.md) · [GitHub](https://github.com/1192207336/xiaoman-homeos)
 
 </div>
 
@@ -27,6 +27,8 @@ OpenBMB「MiniCPM 火种计划 S2」智能硬件赛道参赛项目（[赛道规�
 - **动作落地**：板载 640×480 屏原图红框 / 红绿黄结果卡 + 扬声器播报 + Server酱 手机推送；灯光、底盘、云台接口已预留。
 - **越用越熟**：一句话教成 cron 技能，自评升版可回滚；纠错即改写事件记忆；旧帧可回放定位。
 - **可复现**：不依赖开发板与 API key 可跑通八场景验收 **51/51** 与 **351 项单测**；初审走低硬件方案（[docs/initial-review-plan.md](docs/initial-review-plan.md)）。
+
+> **初审演示视频预演草稿（2026-12-27，2 分 37 秒）**：[在线播放](https://1192207336.github.io/xiaoman-homeos/assets/initial-review-draft.mp4) · [仓库文件](docs/assets/initial-review-draft.mp4)。旁白由 VoxCPM2 合成；画面由实板原帧、本次真实模型返回与界面示意组成，每页右上角如实标注；现场实拍镜头待板子重新上线后补录替换（分镜见 [docs/video-script.md](docs/video-script.md)）。
 
 ## 当前进度与已验证事实
 
