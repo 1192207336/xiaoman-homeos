@@ -1,0 +1,1075 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>小满 · 会成长的具身家庭 OS｜MiniCPM 火种计划 S2</title>
+<meta name="description" content="小满是一套跑在松果 CAM 上的家庭具身智能体：端侧先看，云端再想，技能越用越熟。">
+<style>
+:root{
+  --bg:#080b10;
+  --bg-2:#0d121a;
+  --panel:rgba(255,255,255,.045);
+  --panel-2:rgba(255,255,255,.07);
+  --line:rgba(255,255,255,.09);
+  --line-2:rgba(255,255,255,.16);
+  --text:#f2f6fb;
+  --muted:#94a3b8;
+  --amber:#ffb45e;
+  --amber-2:#ff8a4c;
+  --teal:#5eead4;
+  --green:#34d399;
+  --red:#ff6b6b;
+  --yellow:#fbbf24;
+  --radius:22px;
+  --maxw:1160px;
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{
+  margin:0;
+  color:var(--text);
+  background:var(--bg);
+  font-family:"Inter","Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans SC",system-ui,sans-serif;
+  -webkit-font-smoothing:antialiased;
+  line-height:1.65;
+  overflow-x:hidden;
+}
+a{color:inherit;text-decoration:none}
+img{max-width:100%;display:block}
+code,.mono{font-family:"JetBrains Mono","SFMono-Regular",Consolas,"Liberation Mono",Menlo,monospace}
+.bg-fx{
+  position:fixed;inset:0;z-index:-2;pointer-events:none;
+  background:
+    radial-gradient(760px 520px at 82% -6%, rgba(255,150,74,.18), transparent 62%),
+    radial-gradient(680px 520px at 8% 16%, rgba(94,234,212,.10), transparent 60%),
+    radial-gradient(900px 700px at 50% 110%, rgba(255,138,76,.08), transparent 65%),
+    linear-gradient(180deg,#080b10 0%, #0b1018 42%, #080b10 100%);
+}
+.bg-grid{
+  position:fixed;inset:0;z-index:-1;pointer-events:none;opacity:.5;
+  background-image:
+    linear-gradient(rgba(255,255,255,.025) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255,255,255,.025) 1px, transparent 1px);
+  background-size:64px 64px;
+  mask-image:radial-gradient(ellipse 85% 55% at 50% 0%, #000 20%, transparent 78%);
+  -webkit-mask-image:radial-gradient(ellipse 85% 55% at 50% 0%, #000 20%, transparent 78%);
+}
+.wrap{max-width:var(--maxw);margin:0 auto;padding:0 28px}
+
+/* ---------- nav ---------- */
+header.top{
+  position:sticky;top:0;z-index:50;
+  backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);
+  background:rgba(8,11,16,.72);
+  border-bottom:1px solid rgba(255,255,255,.06);
+}
+.nav{height:66px;display:flex;align-items:center;gap:26px}
+.brand{display:flex;align-items:center;gap:11px;font-weight:700;letter-spacing:.02em;white-space:nowrap}
+.brand .mark{
+  width:32px;height:32px;border-radius:10px;display:grid;place-items:center;
+  background:conic-gradient(from 210deg, #ffb45e, #ff7a45, #5eead4, #ffb45e);
+  box-shadow:0 0 24px rgba(255,150,74,.35);
+}
+.brand .mark svg{width:18px;height:18px;color:#0b0f14}
+.brand small{font-weight:500;color:var(--muted);font-size:12px;letter-spacing:.08em}
+.nav-links{display:flex;gap:4px;margin-left:auto;align-items:center}
+.nav-links a{
+  font-size:13.5px;color:var(--muted);padding:8px 12px;border-radius:10px;transition:.2s;
+}
+.nav-links a:hover,.nav-links a.active{color:var(--text);background:rgba(255,255,255,.06)}
+.btn{
+  display:inline-flex;align-items:center;justify-content:center;gap:8px;
+  height:42px;padding:0 18px;border-radius:12px;font-size:14px;font-weight:600;
+  border:1px solid transparent;cursor:pointer;transition:.2s;white-space:nowrap;
+}
+.btn-primary{
+  color:#1a0f05;
+  background:linear-gradient(135deg,#ffc477,#ff8a4c);
+  box-shadow:0 10px 30px rgba(255,138,76,.28);
+}
+.btn-primary:hover{transform:translateY(-1px);box-shadow:0 14px 34px rgba(255,138,76,.36)}
+.btn-ghost{
+  color:var(--text);border-color:var(--line-2);background:rgba(255,255,255,.035);
+}
+.btn-ghost:hover{background:rgba(255,255,255,.075)}
+.btn-sm{height:36px;padding:0 14px;font-size:13px;border-radius:10px}
+
+/* ---------- hero ---------- */
+.hero{padding:74px 0 70px;position:relative}
+.hero-grid{display:grid;grid-template-columns:1.06fr .94fr;gap:52px;align-items:center}
+.eyebrow{
+  display:inline-flex;align-items:center;gap:9px;font-size:12.5px;color:#ffd6a8;
+  border:1px solid rgba(255,180,94,.32);background:rgba(255,160,74,.10);
+  padding:7px 13px;border-radius:999px;letter-spacing:.02em;
+}
+.eyebrow i{width:7px;height:7px;border-radius:50%;background:var(--amber);box-shadow:0 0 0 4px rgba(255,180,94,.18)}
+h1{
+  font-size:clamp(44px,6.2vw,76px);line-height:1.04;margin:22px 0 0;letter-spacing:-.02em;
+}
+h1 .grad{
+  background:linear-gradient(100deg,#fff 8%,#ffd7ae 46%,#ffa25a 92%);
+  -webkit-background-clip:text;background-clip:text;color:transparent;
+}
+h1 small{display:block;font-size:clamp(20px,2.4vw,28px);font-weight:600;color:#d7e2ee;letter-spacing:.01em;margin-top:14px}
+.hero p.lead{color:#b6c3d4;font-size:16.5px;max-width:560px;margin:18px 0 0}
+.hero p.lead b{color:#fff;font-weight:600}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:22px}
+.chip{
+  font-size:12.5px;padding:6px 12px;border-radius:999px;border:1px solid var(--line);
+  background:var(--panel);color:#cbd7e5;
+}
+.chip.teal{color:#aef7e8;border-color:rgba(94,234,212,.28);background:rgba(94,234,212,.08)}
+.chip.amber{color:#ffd8ae;border-color:rgba(255,180,94,.3);background:rgba(255,180,94,.09)}
+.cta{display:flex;flex-wrap:wrap;gap:12px;margin-top:28px}
+.hero-stats{display:flex;gap:30px;margin-top:34px;padding-top:24px;border-top:1px solid var(--line)}
+.hero-stats .s b{display:block;font-size:24px;letter-spacing:-.01em;font-variant-numeric:tabular-nums}
+.hero-stats .s span{font-size:12px;color:var(--muted)}
+
+/* device mock */
+.stage{position:relative;min-height:470px;display:grid;place-items:center;padding-bottom:26px}
+.stage-glow{
+  position:absolute;width:430px;height:430px;border-radius:50%;
+  background:radial-gradient(circle, rgba(255,160,74,.22), transparent 66%);
+  filter:blur(10px);
+}
+.device{
+  position:relative;width:min(100%,470px);
+  border-radius:34px;padding:16px;
+  background:linear-gradient(155deg, rgba(255,255,255,.12), rgba(255,255,255,.03) 40%, rgba(255,255,255,.06));
+  border:1px solid rgba(255,255,255,.16);
+  box-shadow:0 40px 90px rgba(0,0,0,.55), inset 0 1px 0 rgba(255,255,255,.18);
+  transform:rotate(-1.4deg);
+}
+.device-top{display:flex;align-items:center;justify-content:space-between;padding:2px 8px 12px}
+.cam-dot{display:flex;align-items:center;gap:9px;font-size:11.5px;color:#aebccd;letter-spacing:.08em}
+.cam-lens{
+  width:26px;height:26px;border-radius:50%;
+  background:radial-gradient(circle at 35% 32%, #5b7ea8 0%, #142033 46%, #05080d 72%);
+  border:1px solid rgba(255,255,255,.25);
+  box-shadow:inset 0 0 0 3px rgba(0,0,0,.45), 0 0 0 2px rgba(255,255,255,.06);
+  position:relative;
+}
+.cam-lens::after{content:"";position:absolute;width:6px;height:6px;border-radius:50%;background:rgba(120,200,255,.65);top:6px;left:7px;filter:blur(.5px)}
+.screen{
+  position:relative;overflow:hidden;border-radius:20px;background:#0a0f17;
+  border:1px solid rgba(255,255,255,.1);
+  aspect-ratio:4/3;
+}
+.screen .fill{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.screen .shade{position:absolute;inset:0;background:linear-gradient(180deg, rgba(6,10,16,.18), rgba(6,10,16,.55))}
+.scr-top{
+  position:absolute;left:0;right:0;top:0;padding:13px 15px 12px;
+  background:linear-gradient(180deg, rgba(16,24,38,.97), rgba(16,24,38,.88) 72%, rgba(16,24,38,0));
+}
+.scr-top .k{font-size:10px;letter-spacing:.14em;color:#9fb0c5;text-transform:uppercase}
+.scr-top .t{font-size:15.5px;font-weight:700;margin-top:2px}
+.scr-top .d{font-size:11.5px;color:#c3d0df;margin-top:2px}
+.scr-card{
+  position:absolute;left:14px;right:14px;bottom:14px;border-radius:14px;
+  padding:12px 14px;background:rgba(10,16,25,.86);border:1px solid rgba(255,255,255,.14);
+  backdrop-filter:blur(8px);display:flex;align-items:center;gap:12px;
+}
+.badge-ok{
+  width:38px;height:38px;border-radius:12px;flex:0 0 auto;display:grid;place-items:center;
+  background:rgba(52,211,153,.16);color:#6ef0bd;border:1px solid rgba(52,211,153,.35);
+  font-weight:800;font-size:18px;
+}
+.scr-card .txt b{display:block;font-size:14px}
+.scr-card .txt span{font-size:11.5px;color:#a9b8c9}
+.f-card{
+  position:absolute;border-radius:14px;padding:10px 13px;font-size:11.5px;line-height:1.35;
+  background:rgba(12,18,28,.86);border:1px solid rgba(255,255,255,.16);
+  box-shadow:0 14px 35px rgba(0,0,0,.4);backdrop-filter:blur(10px);white-space:nowrap;
+}
+.f-card b{display:block;font-size:12px;color:#fff}
+.f-card span{color:#9fb0c5}
+.f-a{right:-26px;top:-22px;animation:float 6s ease-in-out infinite}
+.f-b{left:-12px;bottom:-26px;animation:float 7s ease-in-out -2s infinite}
+.f-c{right:-12px;bottom:-26px;animation:float 8s ease-in-out -4.2s infinite}
+@keyframes float{0%,100%{transform:translateY(0)}50%{transform:translateY(-7px)}}
+.dot-live{display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--green);margin-right:6px;box-shadow:0 0 0 3px rgba(52,211,153,.16)}
+.tripod{position:relative;height:64px;width:100%;display:flex;justify-content:center;opacity:.7}
+.tripod::before{content:"";width:2px;height:44px;background:linear-gradient(180deg, rgba(255,255,255,.3), rgba(255,255,255,.05))}
+.tripod::after{content:"";position:absolute;bottom:4px;width:120px;height:2px;border-radius:2px;background:linear-gradient(90deg, transparent, rgba(255,255,255,.22), transparent)}
+
+/* ---------- generic section ---------- */
+section{padding:76px 0;position:relative}
+.sec-head{max-width:680px;margin-bottom:36px}
+.sec-kicker{font-size:12px;letter-spacing:.16em;text-transform:uppercase;color:var(--amber);font-weight:700}
+.sec-head h2{font-size:clamp(28px,3.6vw,40px);line-height:1.18;letter-spacing:-.015em;margin:10px 0 0}
+.sec-head p{color:var(--muted);font-size:15px;margin:12px 0 0}
+.grid-3{display:grid;grid-template-columns:repeat(3,1fr);gap:18px}
+.grid-2{display:grid;grid-template-columns:repeat(2,1fr);gap:18px}
+.card{
+  background:linear-gradient(180deg, rgba(255,255,255,.055), rgba(255,255,255,.022));
+  border:1px solid var(--line);border-radius:var(--radius);padding:24px;
+  position:relative;overflow:hidden;transition:.25s;
+}
+.card:hover{border-color:var(--line-2);transform:translateY(-2px);background:linear-gradient(180deg, rgba(255,255,255,.075), rgba(255,255,255,.03))}
+.card .ico{
+  width:40px;height:40px;border-radius:12px;display:grid;place-items:center;margin-bottom:16px;
+  background:rgba(255,180,94,.12);border:1px solid rgba(255,180,94,.25);color:var(--amber);
+}
+.card .ico svg{width:20px;height:20px}
+.card h3{margin:0 0 8px;font-size:17.5px;letter-spacing:-.01em}
+.card p{margin:0;color:#a9b7c8;font-size:14px}
+.card p b{color:#e9f1fa;font-weight:600}
+.card .tag{position:absolute;right:16px;top:16px;font-size:11px;padding:4px 9px;border-radius:999px;border:1px solid var(--line);color:var(--muted);background:rgba(255,255,255,.04)}
+
+/* ---------- flows ---------- */
+.tabs{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:22px}
+.tab{
+  appearance:none;cursor:pointer;background:rgba(255,255,255,.035);color:#b9c6d5;
+  border:1px solid var(--line);border-radius:12px;padding:11px 16px;font-size:14px;font-weight:600;
+  display:inline-flex;align-items:center;gap:9px;transition:.2s;font-family:inherit;
+}
+.tab:hover{color:#fff;background:rgba(255,255,255,.06)}
+.tab.active{
+  color:#1a0f05;background:linear-gradient(135deg,#ffc477,#ff8a4c);border-color:transparent;
+  box-shadow:0 10px 26px rgba(255,138,76,.25);
+}
+.tab .n{font-size:11px;opacity:.72;font-family:"JetBrains Mono",monospace}
+.flow-panel{display:none}
+.flow-panel.active{display:block;animation:fade .28s ease}
+@keyframes fade{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+.flow-grid{display:grid;grid-template-columns:.92fr 1.08fr;gap:26px;align-items:stretch}
+.flow-copy{
+  border-radius:var(--radius);border:1px solid var(--line);padding:28px;
+  background:linear-gradient(180deg, rgba(255,255,255,.055), rgba(255,255,255,.02));
+  display:flex;flex-direction:column;justify-content:center;
+}
+.flow-copy .kicker{font-size:11.5px;letter-spacing:.14em;color:var(--teal);font-weight:700;text-transform:uppercase}
+.flow-copy h3{font-size:24px;margin:8px 0 10px;letter-spacing:-.01em}
+.flow-copy p{color:#a9b7c8;font-size:14.5px;margin:0 0 18px}
+.steps{list-style:none;margin:0;padding:0;display:grid;gap:10px}
+.steps li{display:flex;gap:11px;font-size:13.8px;color:#c7d3e1;align-items:flex-start}
+.steps li .idx{
+  flex:0 0 auto;width:22px;height:22px;border-radius:7px;font-size:11.5px;font-weight:700;
+  display:grid;place-items:center;background:rgba(255,255,255,.07);border:1px solid var(--line);color:#ffd6a8;
+  font-family:"JetBrains Mono",monospace;margin-top:1px;
+}
+.flow-tags{display:flex;flex-wrap:wrap;gap:8px;margin-top:20px}
+.stage-box{
+  border-radius:var(--radius);border:1px solid var(--line);padding:22px;
+  background:
+    radial-gradient(420px 260px at 78% 12%, rgba(255,160,74,.13), transparent 70%),
+    linear-gradient(180deg, rgba(255,255,255,.04), rgba(255,255,255,.015));
+  display:flex;flex-direction:column;justify-content:center;gap:14px;
+}
+.mock-screen{
+  position:relative;overflow:hidden;border-radius:16px;border:1px solid rgba(255,255,255,.14);
+  box-shadow:0 18px 45px rgba(0,0,0,.42);aspect-ratio:16/10;background:#0b111a;
+  display:flex;flex-direction:column;
+}
+.mock-screen .cap{
+  position:absolute;right:10px;bottom:8px;font-size:10px;color:rgba(255,255,255,.6);
+  background:rgba(0,0,0,.42);border:1px solid rgba(255,255,255,.12);padding:2px 7px;border-radius:6px;
+  backdrop-filter:blur(6px);z-index:5;
+}
+.ms-top{padding:12px 14px 10px;background:#101826;z-index:2}
+.ms-top b{font-size:14.5px;display:block}
+.ms-top span{font-size:11.5px;color:#b7c5d6}
+.ms-photo{position:relative;flex:1;min-height:0;overflow:hidden}
+.ms-photo img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.ms-photo::after{content:"";position:absolute;inset:0;background:linear-gradient(180deg, rgba(8,12,18,.05), rgba(8,12,18,.42))}
+.bbox{
+  position:absolute;border:3px solid #ff2f2f;border-radius:5px;z-index:3;
+  box-shadow:0 0 0 1px rgba(0,0,0,.35), 0 0 22px rgba(255,47,47,.35);
+}
+.bbox .lbl{
+  position:absolute;left:-3px;top:-28px;background:#be1818;color:#fff;font-size:11.5px;font-weight:700;
+  padding:3px 8px;border-radius:6px 6px 6px 0;white-space:nowrap;
+}
+.ms-foot{padding:10px 14px;background:rgba(12,18,28,.92);font-size:12px;color:#b9c7d7;display:flex;align-items:center;gap:8px;z-index:2}
+.ms-foot .pill-live{font-size:10.5px;padding:2px 8px;border-radius:999px;border:1px solid rgba(94,234,212,.35);color:#9ef5e6;background:rgba(94,234,212,.08)}
+
+.med-pair{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+.med-card{
+  border-radius:16px;border:1px solid rgba(255,255,255,.14);overflow:hidden;
+  box-shadow:0 16px 40px rgba(0,0,0,.38);display:flex;flex-direction:column;min-height:252px;
+}
+.med-card.danger{background:linear-gradient(180deg,#9e181e,#7a1217)}
+.med-card.ok{background:linear-gradient(180deg,#0c683a,#094f2d)}
+.med-card .m-top{padding:14px 15px 8px}
+.med-card .m-ico{font-size:21px;font-weight:800;line-height:1;margin-bottom:8px}
+.med-card h4{margin:0;font-size:17px;line-height:1.25}
+.med-card .m-sub{font-size:11.5px;color:rgba(255,255,255,.82);margin-top:5px}
+.med-card .m-body{padding:0 15px 12px;font-size:12px;color:rgba(255,255,255,.78);margin-top:auto}
+.med-btns{display:grid;grid-template-columns:1fr 1fr;gap:8px;padding:0 12px 12px}
+.med-btns span{
+  display:block;text-align:center;border-radius:10px;padding:11px 4px;font-size:12.5px;font-weight:700;
+}
+.med-btns .pri{background:#2eaa5c;color:#fff}
+.med-btns .sec{background:rgba(255,255,255,.22);color:#fff}
+.alert-line{
+  display:flex;align-items:center;gap:10px;font-size:12px;color:#ffe2b8;
+  background:rgba(251,191,36,.09);border:1px solid rgba(251,191,36,.28);border-radius:12px;padding:9px 12px;
+}
+.alert-line .pulse{width:8px;height:8px;border-radius:50%;background:var(--yellow);box-shadow:0 0 0 4px rgba(251,191,36,.18)}
+
+.remind-screen{
+  border-radius:16px;border:1px solid rgba(255,255,255,.14);overflow:hidden;background:#0d141f;
+  box-shadow:0 18px 45px rgba(0,0,0,.42);
+}
+.remind-screen .r-head{display:flex;justify-content:space-between;align-items:center;padding:12px 15px;border-bottom:1px solid rgba(255,255,255,.07);font-size:12px;color:#a9b8c9}
+.remind-screen .r-body{padding:24px 20px 22px;text-align:center}
+.clock{font-size:46px;font-weight:800;letter-spacing:-.03em;font-variant-numeric:tabular-nums;background:linear-gradient(120deg,#fff,#ffcf96);-webkit-background-clip:text;background-clip:text;color:transparent}
+.remind-screen h4{margin:6px 0 4px;font-size:22px;letter-spacing:.02em}
+.remind-screen .r-sub{font-size:12.5px;color:#9fb0c5}
+.wave{display:flex;align-items:center;justify-content:center;gap:4px;height:34px;margin-top:16px}
+.wave i{width:4px;border-radius:4px;background:linear-gradient(180deg,#ffc477,#ff8a4c);animation:wave 1.15s ease-in-out infinite}
+.wave i:nth-child(1){height:10px;animation-delay:-.1s}
+.wave i:nth-child(2){height:22px;animation-delay:-.35s}
+.wave i:nth-child(3){height:30px;animation-delay:-.2s}
+.wave i:nth-child(4){height:16px;animation-delay:-.5s}
+.wave i:nth-child(5){height:26px;animation-delay:-.3s}
+.wave i:nth-child(6){height:12px;animation-delay:-.45s}
+.wave i:nth-child(7){height:20px;animation-delay:-.15s}
+@keyframes wave{0%,100%{transform:scaleY(.45)}50%{transform:scaleY(1)}}
+.push-toast{
+  display:flex;align-items:center;gap:10px;background:rgba(52,211,153,.09);border:1px solid rgba(52,211,153,.26);
+  border-radius:12px;padding:10px 13px;font-size:12.5px;color:#b8f5dc;
+}
+.push-toast .ok{width:20px;height:20px;border-radius:50%;background:rgba(52,211,153,.25);display:grid;place-items:center;font-size:11px;font-weight:800;color:#7bf0c0}
+
+.correct-screen{
+  border-radius:16px;border:1px solid rgba(255,255,255,.14);overflow:hidden;background:#0e141f;
+  box-shadow:0 18px 45px rgba(0,0,0,.42);padding:16px;
+}
+.correct-screen .chatrow{display:flex;gap:10px;align-items:flex-start;margin-bottom:12px}
+.avatar{width:28px;height:28px;border-radius:9px;flex:0 0 auto;display:grid;place-items:center;font-size:11px;font-weight:800;background:rgba(255,255,255,.08);border:1px solid var(--line);color:#ffd6a8}
+.bubble{background:rgba(255,255,255,.055);border:1px solid var(--line);border-radius:12px;padding:9px 12px;font-size:12.5px;color:#d5e0ec}
+.bubble.user{background:rgba(94,234,212,.08);border-color:rgba(94,234,212,.24);color:#c9f8ef}
+.diff-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:12px 0 2px;font-size:12px;color:#b9c7d7}
+.diff-row .old{padding:3px 9px;border-radius:8px;background:rgba(255,107,107,.12);border:1px solid rgba(255,107,107,.28);color:#ffb3b3;text-decoration:line-through}
+.diff-row .new{padding:3px 9px;border-radius:8px;background:rgba(52,211,153,.12);border:1px solid rgba(52,211,153,.3);color:#9af3cb}
+.playback{
+  margin-top:14px;position:relative;border-radius:12px;overflow:hidden;aspect-ratio:16/7;border:1px solid var(--line);
+  background:linear-gradient(135deg,#18222e,#0d1219);
+}
+.playback img{width:100%;height:100%;object-fit:cover;opacity:.82}
+.playback .bbox{left:9%;top:38%;width:25%;height:40%}
+.playback .cap2{position:absolute;left:10px;bottom:8px;font-size:10.5px;color:#e4ecf5;background:rgba(0,0,0,.45);padding:3px 8px;border-radius:6px}
+
+/* ---------- architecture ---------- */
+.arch{
+  border-radius:26px;border:1px solid var(--line);padding:28px;
+  background:
+    radial-gradient(600px 300px at 50% -10%, rgba(94,234,212,.08), transparent 70%),
+    linear-gradient(180deg, rgba(255,255,255,.045), rgba(255,255,255,.015));
+}
+.arch-flow{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;position:relative}
+.arch-col{
+  border-radius:18px;border:1px solid var(--line);padding:18px 16px;background:rgba(9,14,21,.62);
+  position:relative;
+}
+.arch-col .a-k{font-size:10.5px;letter-spacing:.14em;color:var(--muted);font-weight:700;text-transform:uppercase}
+.arch-col h3{margin:6px 0 12px;font-size:16.5px;display:flex;align-items:center;gap:8px}
+.arch-col h3 .dot{width:8px;height:8px;border-radius:50%}
+.arch-col ul{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.arch-col li{font-size:12.5px;color:#b9c7d7;display:flex;gap:8px;align-items:flex-start;line-height:1.45}
+.arch-col li::before{content:"";flex:0 0 auto;width:5px;height:5px;border-radius:50%;background:rgba(255,255,255,.35);margin-top:7px}
+.arch-col.accent{border-color:rgba(255,180,94,.3);background:linear-gradient(180deg, rgba(255,150,74,.09), rgba(9,14,21,.65))}
+.arch-arrow{display:grid;place-items:center;color:rgba(255,255,255,.28);font-size:18px}
+.arch-meta{display:flex;flex-wrap:wrap;gap:9px;margin-top:20px;padding-top:18px;border-top:1px solid var(--line)}
+.arch-note{display:flex;flex-wrap:wrap;gap:18px;margin-top:18px;color:var(--muted);font-size:13px}
+.arch-note b{color:#e7eff8}
+
+/* ---------- models ---------- */
+.model-grid{display:grid;grid-template-columns:repeat(5,1fr);gap:14px}
+.model{
+  border-radius:18px;border:1px solid var(--line);padding:18px 16px;background:linear-gradient(180deg, rgba(255,255,255,.05), rgba(255,255,255,.02));
+}
+.model .name{font-size:13px;font-weight:700;color:#fff;letter-spacing:.01em;min-height:34px;display:flex;align-items:center}
+.model .role{font-size:11.5px;color:var(--amber);margin:6px 0 8px;font-weight:600}
+.model p{font-size:12.3px;color:#aab8c8;margin:0;line-height:1.55}
+.model .state{display:inline-block;margin-top:12px;font-size:10.5px;padding:2px 8px;border-radius:999px;border:1px solid rgba(52,211,153,.3);color:#97f0cb;background:rgba(52,211,153,.08)}
+
+/* ---------- metrics ---------- */
+.metrics{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}
+.metric{
+  border-radius:20px;border:1px solid var(--line);padding:22px;background:linear-gradient(180deg, rgba(255,255,255,.055), rgba(255,255,255,.02));
+  position:relative;overflow:hidden;
+}
+.metric::after{content:"";position:absolute;right:-40px;top:-40px;width:140px;height:140px;border-radius:50%;background:radial-gradient(circle, rgba(255,160,74,.14), transparent 68%)}
+.metric .num{font-size:34px;font-weight:800;letter-spacing:-.02em;font-variant-numeric:tabular-nums;line-height:1.1}
+.metric .num small{font-size:15px;font-weight:600;color:#c7d4e3;letter-spacing:0}
+.metric .lbl{font-size:13.5px;font-weight:600;margin-top:8px}
+.metric .desc{font-size:12px;color:var(--muted);margin-top:6px;line-height:1.55}
+.metric .src{font-size:10.5px;color:#7f8da0;margin-top:10px}
+
+/* ---------- scenarios ---------- */
+.scene-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:14px}
+.scene{
+  border-radius:18px;border:1px solid var(--line);padding:17px;background:rgba(255,255,255,.035);
+  transition:.2s;position:relative;
+}
+.scene:hover{background:rgba(255,255,255,.06);border-color:var(--line-2);transform:translateY(-2px)}
+.scene .s-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:7px}
+.scene h4{margin:0;font-size:14.5px;letter-spacing:-.005em}
+.scene p{margin:0;font-size:12px;color:var(--muted);line-height:1.5}
+.dot-tag{font-size:10px;padding:2px 7px;border-radius:999px;white-space:nowrap;border:1px solid var(--line);color:#a8b6c7}
+.dot-tag.real{color:#9ef5ca;border-color:rgba(52,211,153,.32);background:rgba(52,211,153,.08)}
+.dot-tag.sim{color:#ffd6a8;border-color:rgba(255,180,94,.3);background:rgba(255,180,94,.08)}
+
+/* ---------- roadmap ---------- */
+.road-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:18px}
+.road{
+  border-radius:var(--radius);border:1px solid var(--line);padding:24px;background:linear-gradient(180deg, rgba(255,255,255,.05), rgba(255,255,255,.018));
+}
+.road h3{margin:0 0 4px;font-size:16.5px}
+.road .r-sub{font-size:11.5px;color:var(--muted);margin-bottom:16px}
+.road ul{list-style:none;margin:0;padding:0;display:grid;gap:11px}
+.road li{display:flex;gap:10px;font-size:13.5px;color:#c2cfdd;align-items:flex-start}
+.road li .ck{flex:0 0 auto;margin-top:2px;font-size:11px;font-weight:800;width:18px;height:18px;border-radius:6px;display:grid;place-items:center}
+.road li .ck.y{background:rgba(52,211,153,.16);color:#8af1c5;border:1px solid rgba(52,211,153,.35)}
+.road li .ck.p{background:rgba(255,180,94,.14);color:#ffd09b;border:1px solid rgba(255,180,94,.33)}
+.road li .ck.n{background:rgba(255,255,255,.05);color:#9aa8ba;border:1px solid var(--line)}
+.timeline{display:grid;grid-template-columns:repeat(5,1fr);gap:12px;margin-top:22px}
+.tl{border:1px solid var(--line);border-radius:14px;padding:14px;background:rgba(255,255,255,.03)}
+.tl .d{font-size:11px;font-family:"JetBrains Mono",monospace;color:var(--amber)}
+.tl b{display:block;font-size:13px;margin-top:5px}
+.tl span{font-size:11.5px;color:var(--muted)}
+.tl.now{border-color:rgba(255,180,94,.35);background:rgba(255,180,94,.07)}
+
+/* ---------- footer ---------- */
+footer{border-top:1px solid var(--line);padding:40px 0 46px;margin-top:20px}
+.foot-grid{display:flex;justify-content:space-between;gap:30px;align-items:flex-start;flex-wrap:wrap}
+.foot-brand{max-width:380px}
+.foot-brand p{color:var(--muted);font-size:13px;margin:10px 0 0}
+.foot-links{display:flex;gap:36px;flex-wrap:wrap}
+.foot-links h5{margin:0 0 10px;font-size:11px;letter-spacing:.12em;text-transform:uppercase;color:#7f8da0}
+.foot-links a{display:block;font-size:13px;color:#bac7d6;margin-bottom:7px}
+.foot-links a:hover{color:#fff}
+.foot-bottom{margin-top:28px;padding-top:18px;border-top:1px solid var(--line);display:flex;justify-content:space-between;flex-wrap:wrap;gap:10px;color:#6f7c8e;font-size:11.5px}
+
+/* ---------- responsive ---------- */
+@media (max-width:1020px){
+  .hero-grid{grid-template-columns:1fr;gap:40px}
+  .stage{min-height:0}
+  .nav-links{display:none}
+  .grid-3,.metrics{grid-template-columns:repeat(2,1fr)}
+  .model-grid{grid-template-columns:repeat(3,1fr)}
+  .scene-grid{grid-template-columns:repeat(2,1fr)}
+  .flow-grid{grid-template-columns:1fr}
+  .arch-flow{grid-template-columns:1fr 1fr}
+  .arch-arrow{display:none}
+  .road-grid{grid-template-columns:1fr}
+  .timeline{grid-template-columns:repeat(2,1fr)}
+}
+@media (max-width:640px){
+  .wrap{padding:0 16px}
+  .nav{gap:10px}
+  .brand{gap:8px;font-size:15px}
+  .brand small{display:none}
+  .brand .mark{width:28px;height:28px;border-radius:8px}
+  .nav .btn-ghost{padding:0 10px;margin-left:auto}
+  .hero{padding-top:44px;padding-bottom:48px}
+  .hero-grid > *{min-width:0}
+  .eyebrow{font-size:11px;padding:6px 10px}
+  .grid-3,.grid-2,.metrics,.model-grid,.scene-grid,.arch-flow,.med-pair{grid-template-columns:1fr}
+  .hero-stats{gap:16px;flex-wrap:wrap}
+  .f-a,.f-b,.f-c{display:none}
+  .device{transform:none;padding:12px;border-radius:26px}
+  .scr-top .t{font-size:13.5px}
+  .scr-top .d{font-size:10.5px}
+  .scr-card{padding:9px 10px;gap:9px}
+  .scr-card .txt span{font-size:10.5px}
+  .section,section{padding:52px 0}
+  .flow-copy{padding:20px}
+  .stage-box{padding:14px}
+  .arch{padding:16px}
+  .hero-stats .s b{font-size:21px}
+}
+@media (prefers-reduced-motion:reduce){
+  *{animation:none!important;transition:none!important}
+  html{scroll-behavior:auto}
+}
+</style>
+</head>
+<body>
+<div class="bg-fx"></div>
+<div class="bg-grid"></div>
+
+<header class="top">
+  <div class="wrap nav">
+    <div class="brand">
+      <span class="mark">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4.2"/><path d="M12 2.6v2.6M12 18.8v2.6M2.6 12h2.6M18.8 12h2.6M5.3 5.3l1.9 1.9M16.8 16.8l1.9 1.9M18.7 5.3l-1.9 1.9M7.2 16.8l-1.9 1.9"/></svg>
+      </span>
+      小满 HomeOS <small>MiniCPM 火种计划 S2</small>
+    </div>
+    <nav class="nav-links">
+      <a href="#why">为什么是小满</a>
+      <a href="#flows">高光链路</a>
+      <a href="#arch">架构</a>
+      <a href="#metrics">实测</a>
+      <a href="#scenes">八场景</a>
+      <a href="#roadmap">路线图</a>
+    </nav>
+    <a class="btn btn-ghost btn-sm" href="https://github.com/1192207336/xiaoman-homeos" target="_blank" rel="noopener">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor"><path d="M12 .5C5.7.5.6 5.6.6 11.9c0 5 3.3 9.3 7.8 10.8.6.1.8-.2.8-.5v-2c-3.2.7-3.9-1.4-3.9-1.4-.5-1.3-1.3-1.7-1.3-1.7-1-.7.1-.7.1-.7 1.2.1 1.8 1.2 1.8 1.2 1 1.8 2.7 1.3 3.4 1 .1-.8.4-1.3.7-1.6-2.6-.3-5.3-1.3-5.3-5.7 0-1.3.4-2.3 1.2-3.1-.1-.3-.5-1.5.1-3.1 0 0 1-.3 3.2 1.2a11 11 0 0 1 5.8 0c2.2-1.5 3.2-1.2 3.2-1.2.6 1.6.2 2.8.1 3.1.7.8 1.2 1.8 1.2 3.1 0 4.4-2.7 5.4-5.3 5.7.4.4.8 1.1.8 2.2v3.3c0 .3.2.6.8.5a11.4 11.4 0 0 0 7.8-10.8C23.4 5.6 18.3.5 12 .5z"/></svg>
+      GitHub
+    </a>
+  </div>
+</header>
+
+<main>
+  <!-- ================= HERO ================= -->
+  <section class="hero" id="top">
+    <div class="wrap hero-grid">
+      <div class="hero-copy">
+        <span class="eyebrow"><i></i>OpenBMB MiniCPM 火种计划 S2 · 智能硬件赛道</span>
+        <h1><span class="grad">小满</span><small>会成长的具身家庭 OS</small></h1>
+        <p class="lead">把一块<b>松果 CAM</b> 变成家里的具身管家：端侧先看，云端再想，技能越用越熟。模型的判断，直接变成屏幕上的<b>红框</b>、扬声器里的<b>一句提醒</b>，以及微信里的一条<b>告警</b>。</p>
+        <div class="chips">
+          <span class="chip teal">实板已验证</span>
+          <span class="chip">单测 351 项</span>
+          <span class="chip">八场景验收 51/51</span>
+          <span class="chip amber">Apache-2.0 开源</span>
+        </div>
+        <div class="cta">
+          <a class="btn btn-primary" href="#flows">看四段高光链路</a>
+          <a class="btn btn-ghost" href="https://github.com/1192207336/xiaoman-homeos" target="_blank" rel="noopener">查看 GitHub 仓库</a>
+          <a class="btn btn-ghost" href="../README.md">快速开始</a>
+        </div>
+        <div class="hero-stats">
+          <div class="s"><b>99.9%</b><span>门控节省视觉调用</span></div>
+          <div class="s"><b>1.128s</b><span>视觉复核均值</span></div>
+          <div class="s"><b>4 路</b><span>MiniCPM 模型协同</span></div>
+        </div>
+      </div>
+
+      <div class="stage">
+        <div class="stage-glow"></div>
+        <div class="device">
+          <div class="device-top">
+            <span class="cam-dot"><span class="cam-lens"></span>松果 CAM · 固定机位</span>
+            <span class="cam-dot"><span class="dot-live"></span>在线</span>
+          </div>
+          <div class="screen">
+            <img class="fill" src="assets/board-med.jpg" alt="松果 CAM 实拍药盒关键帧">
+            <div class="shade"></div>
+            <div class="scr-top">
+              <div class="k">MiniCPM-OCR 识别结果</div>
+              <div class="t">核对通过：非布司他片</div>
+              <div class="d">0.2g · 应为 非布司他片 · 规则核验 通过</div>
+            </div>
+            <div class="scr-card">
+              <div class="badge-ok">✓</div>
+              <div class="txt">
+                <b>请确认是否已服药</b>
+                <span>左半屏「已服药」· 轻敲板子 · 或说「稍后提醒」</span>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="f-card f-a"><b><span class="dot-live"></span>VoxCPM2 正在播报</b><span>“核对通过，这是非布司他片…”</span></div>
+        <div class="f-card f-b"><b>Server酱 已推送</b><span>拿错 → urgent · 未确认 → warn</span></div>
+        <div class="f-card f-c"><b>端侧门控</b><span>画面变化 + YOLO + IMU 三路投票</span></div>
+        <div class="tripod" style="position:absolute;left:50%;transform:translateX(-50%);bottom:-42px;width:200px"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= WHY ================= -->
+  <section id="why">
+    <div class="wrap">
+      <div class="sec-head">
+        <div class="sec-kicker">Why Xiaoman</div>
+        <h2>不是「接了个摄像头」，<br>而是把看、想、做、记连成一个闭环</h2>
+        <p>家里的摄像头一直在录，却没人看；全传云端又贵、又慢、又怕隐私。小满只做三件事：值得看的才看、看懂了就动手、做过的会记住。</p>
+      </div>
+      <div class="grid-3">
+        <div class="card">
+          <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v3M12 18v3M3 12h3M18 12h3"/><circle cx="12" cy="12" r="4"/><path d="M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1"/></svg></div>
+          <span class="tag">端侧门控</span>
+          <h3>不全量上云，只把关键帧交给大模型</h3>
+          <p>帧差 + 板载预装 YOLO + 声音/IMU 三路投票，静止桌面 <b>5048 帧只产生 4 个事件包</b>；模型调用留给真正值得看的瞬间。</p>
+        </div>
+        <div class="card">
+          <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8.5A2.5 2.5 0 0 1 5.5 6h2.2l1.4-2h5.8l1.4 2h2.2A2.5 2.5 0 0 1 21 8.5v8A2.5 2.5 0 0 1 18.5 19h-13A2.5 2.5 0 0 1 3 16.5z"/><circle cx="12" cy="12.5" r="3.4"/></svg></div>
+          <span class="tag">模型直出动作</span>
+          <h3>让模型的判断落到屏幕和扬声器上</h3>
+          <p>MiniCPM-V 必须给出证据框与置信度，屏幕在原图上画出<b>红框结果卡</b>；MiniCPM-OCR 读出药盒就不止念字，而是核对、拦阻、记账。</p>
+        </div>
+        <div class="card">
+          <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5V5.5A2 2 0 0 1 6 3.5h11a2 2 0 0 1 2 2V18H6.5a2.5 2.5 0 0 0 0 5H18"/><path d="M8 8h7M8 12h5"/></svg></div>
+          <span class="tag">会成长</span>
+          <h3>一句话教技能，说错一句就改记忆</h3>
+          <p>技能被固化成结构化步骤，执行后自评打补丁、升版可回滚；纠错会改写事件与实体索引，旧帧可回放——<b>越用越懂你家</b>。</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= FLOWS ================= -->
+  <section id="flows">
+    <div class="wrap">
+      <div class="sec-head">
+        <div class="sec-kicker">Signature Flows</div>
+        <h2>四段高光链路，每一段都能落到证据</h2>
+        <p>从「看见」到「动手」再到「记住」，每个判断都能在事件库、日志或手机上查到对应记录。</p>
+      </div>
+
+      <div class="tabs" role="tablist">
+        <button class="tab active" data-tab="find" role="tab"><span class="n">01</span>帮我找东西</button>
+        <button class="tab" data-tab="med" role="tab"><span class="n">02</span>药盒防误服</button>
+        <button class="tab" data-tab="remind" role="tab"><span class="n">03</span>定时吃药提醒</button>
+        <button class="tab" data-tab="correct" role="tab"><span class="n">04</span>纠错即学习</button>
+      </div>
+
+      <!-- find -->
+      <div class="flow-panel active" data-panel="find">
+        <div class="flow-grid">
+          <div class="flow-copy">
+            <div class="kicker">Scene 01 · 找物红框</div>
+            <h3>「帮我找我的手表充电器」</h3>
+            <p>固定机位拍一帧，MiniCPM-V 4.7 判断目标在不在、在哪，并给出证据区域；屏幕直接把红框画在原图上。</p>
+            <ol class="steps">
+              <li><span class="idx">1</span>MiniCPM5-15B 理解一句话指令，选择「取帧 + 视觉判断」工具链</li>
+              <li><span class="idx">2</span>MiniCPM-V 4.7 返回结构化结论、置信度与 bbox 证据框</li>
+              <li><span class="idx">3</span>贴边目标自动四角放大复核，按目标关键词选最佳候选并映射回原图</li>
+              <li><span class="idx">4</span>板载屏幕显示「原图 + 红框 + 中文结果卡」，同时写入事件记忆库</li>
+            </ol>
+            <div class="flow-tags">
+              <span class="chip teal">实板彩排已跑通</span>
+              <span class="chip">事件库可回查</span>
+              <span class="chip">bbox 证据</span>
+            </div>
+          </div>
+          <div class="stage-box">
+            <div class="mock-screen">
+              <div class="ms-top"><b>找到了：手表充电器</b><span>固定机位关键帧 · 置信度 92% · 证据区域已入库</span></div>
+              <div class="ms-photo">
+                <img src="assets/board-desk.jpg" alt="桌面场景关键帧">
+                <div class="bbox" style="left:38%;top:42%;width:26%;height:34%"><span class="lbl">手表充电器 92%</span></div>
+              </div>
+              <div class="ms-foot"><span class="pill-live">板载屏幕 640×480</span> 原图红框结果卡 · 可回放旧帧</div>
+              <span class="cap">界面示意 · 非实拍截图</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- med -->
+      <div class="flow-panel" data-panel="med">
+        <div class="flow-grid">
+          <div class="flow-copy">
+            <div class="kicker">Scene 02 · 药盒防误服</div>
+            <h3>「拿错红屏拦阻，对了也要亲自确认」</h3>
+            <p>MiniCPM-OCR 读药名、规格、用法，规则层和今天该吃的药比对；不确定时按 fail-safe 拦阻，绝不猜着放行。</p>
+            <ol class="steps">
+              <li><span class="idx">1</span>取帧后整图 + 4 块放大裁切轮流识别，按字段质量选最优（近景读出「非布司他片」）</li>
+              <li><span class="idx">2</span>药名不符或看不清 → 红卡 + VoxCPM2 语音拦阻 + urgent 手机告警</li>
+              <li><span class="idx">3</span>核对通过 → 绿卡，左半「已服药」/ 轻敲板子（IMU）才记账</li>
+              <li><span class="idx">4</span>超时或点「稍后提醒」→ 不记已服药，推 warn 黄卡提醒</li>
+            </ol>
+            <div class="flow-tags">
+              <span class="chip teal">实板已验证</span>
+              <span class="chip">Server酱 微信推送 HTTP 200</span>
+              <span class="chip">OCR 字段脱敏入库</span>
+            </div>
+          </div>
+          <div class="stage-box">
+            <div class="med-pair">
+              <div class="med-card danger">
+                <div class="m-top">
+                  <div class="m-ico">✕</div>
+                  <h4>拿错药盒<br>请勿服用</h4>
+                  <div class="m-sub">识别到：维生素C片<br>应为：布洛芬缓释胶囊</div>
+                </div>
+                <div class="m-body">红卡拦阻 · VoxCPM2 播报「请不要服用」<br>已推送 urgent 手机告警</div>
+              </div>
+              <div class="med-card ok">
+                <div class="m-top">
+                  <div class="m-ico">✓</div>
+                  <h4>核对通过<br>非布司他片</h4>
+                  <div class="m-sub">0.2g · 规则核验通过</div>
+                </div>
+                <div class="med-btns">
+                  <span class="pri">已服药</span>
+                  <span class="sec">稍后提醒</span>
+                </div>
+                <div class="m-body">未确认 → warn 黄卡提醒</div>
+              </div>
+            </div>
+            <div class="alert-line"><span class="pulse"></span>手机推送：红卡带错 / 无法确认 → urgent；核对通过但未确认 → warn；绿卡确认不推送。</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- remind -->
+      <div class="flow-panel" data-panel="remind">
+        <div class="flow-grid">
+          <div class="flow-copy">
+            <div class="kicker">Scene 03 · 定时吃药提醒</div>
+            <h3>「每天早上 8 点提醒我吃药」</h3>
+            <p>一句话被固化成带 cron 的技能：到点自动触发，屏幕显示、扬声器播报并同步推送手机，不依赖相机、云台和在线大模型。</p>
+            <ol class="steps">
+              <li><span class="idx">1</span>本地调度器按 cron 触发，同分钟只触发一次，重启后续传</li>
+              <li><span class="idx">2</span>VoxCPM2 经 PC 代理合成提醒语音下发板端播放；离线回退预录音频</li>
+              <li><span class="idx">3</span>Server酱 推送到微信，远程失败只记原因、不阻塞提醒</li>
+              <li><span class="idx">4</span>执行后自动自评：成功留版本，异常打补丁升版，可回滚</li>
+            </ol>
+            <div class="flow-tags">
+              <span class="chip teal">实板出屏与出声</span>
+              <span class="chip">同分钟去重</span>
+              <span class="chip">微信已收到</span>
+            </div>
+          </div>
+          <div class="stage-box">
+            <div class="remind-screen">
+              <div class="r-head"><span>小满 · 定时技能 daily_med_reminder</span><span class="mono">cron 0 8 * * *</span></div>
+              <div class="r-body">
+                <div class="clock">08:00</div>
+                <h4>该吃药了</h4>
+                <div class="r-sub">屏幕显示 · 扬声器播报 · 手机推送三路提醒</div>
+                <div class="wave"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+              </div>
+            </div>
+            <div class="push-toast"><span class="ok">✓</span>已推送到微信「方糖」· Server酱 HTTP 200 · 本地 notifications.jsonl 落档</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- correct -->
+      <div class="flow-panel" data-panel="correct">
+        <div class="flow-grid">
+          <div class="flow-copy">
+            <div class="kicker">Scene 04 · 纠错即学习 + 回放</div>
+            <h3>「不是充电器，是剃须刀，在茶几上」</h3>
+            <p>说错一句不用重录：纠错会改写事件、同步实体索引与向量，并把关联技能升版；旧帧可回放，标出上次位置与是否移动。</p>
+            <ol class="steps">
+              <li><span class="idx">1</span>写入 corrections：原值、新值、用户原话、时间，来源可追溯</li>
+              <li><span class="idx">2</span>命中的事件实体/房间同步改写，实体索引与向量一起更新</li>
+              <li><span class="idx">3</span>关联技能按新标签与机位校验后 v1 → v2，旧版保留可回滚</li>
+              <li><span class="idx">4</span>回放旧帧与红框：历史位置、是否移动、超过 24 小时提示「可能已被移动」</li>
+            </ol>
+            <div class="flow-tags">
+              <span class="chip teal">模拟器 + 单测验收</span>
+              <span class="chip">版本可回滚</span>
+              <span class="chip">旧帧证据</span>
+            </div>
+          </div>
+          <div class="stage-box">
+            <div class="correct-screen">
+              <div class="chatrow"><span class="avatar">你</span><span class="bubble user">不是手表充电器，是剃须刀，在茶几上</span></div>
+              <div class="chatrow"><span class="avatar">满</span><span class="bubble">收到，已改写这条记忆并更新技能：<code>find_charger</code> → <code>find_razor</code></span></div>
+              <div class="diff-row"><span>实体</span><span class="old">手表充电器</span><span>→</span><span class="new">剃须刀 · 茶几</span></div>
+              <div class="diff-row"><span>技能</span><span class="old">v1</span><span>→</span><span class="new">v2（旧版可回滚）</span></div>
+              <div class="playback">
+                <img src="assets/board-desk.jpg" alt="回放旧帧">
+                <div class="bbox"><span class="lbl">上次位置</span></div>
+                <span class="cap2">旧帧回放 · 历史位置与红框</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= ARCH ================= -->
+  <section id="arch">
+    <div class="wrap">
+      <div class="sec-head">
+        <div class="sec-kicker">Architecture</div>
+        <h2>端侧先看 · 云端再想<br>动作落地 · 记忆成长</h2>
+        <p>松果 CAM 负责低功耗的第一眼，PC / 云端负责理解与规划；所有模型调用走官方 MAP 平台，设备级 P-256 请求签名。</p>
+      </div>
+      <div class="arch">
+        <div class="arch-flow">
+          <div class="arch-col">
+            <div class="a-k">Layer 01 · 端侧</div>
+            <h3><span class="dot" style="background:#5eead4"></span>先看：只传值得看的</h3>
+            <ul>
+              <li>帧差变化检测 + 预装 YOLO 置信门限</li>
+              <li>声音事件 / IMU 轻敲三路投票</li>
+              <li>触发才取关键帧，打包事件包</li>
+              <li>离线进 spool 待传队列，恢复自动补传</li>
+              <li>本地 10 分钟环形缓冲，滚动覆盖</li>
+            </ul>
+          </div>
+          <div class="arch-col accent">
+            <div class="a-k">Layer 02 · 云端</div>
+            <h3><span class="dot" style="background:#ffb45e"></span>再想：MiniCPM 家族</h3>
+            <ul>
+              <li>MiniCPM5-15B：规划、选工具、失败降级</li>
+              <li>MiniCPM-V-4.7-1B：场景理解 + 证据框</li>
+              <li>MiniCPM-OCR-1.0：药盒 / 票据字段抽取</li>
+              <li>VoxCPM2：口语化播报合成</li>
+              <li>MAP 设备绑定 + RFC 9421 P-256 签名</li>
+            </ul>
+          </div>
+          <div class="arch-col">
+            <div class="a-k">Layer 03 · 动作</div>
+            <h3><span class="dot" style="background:#ff8a4c"></span>落地：看得见的反馈</h3>
+            <ul>
+              <li>板载 640×480 屏：原图红框 / 红绿黄主题卡</li>
+              <li>扬声器：VoxCPM2 播报，预录 WAV 兜底</li>
+              <li>手机：Server酱 / ntfy / 企业微信 / 通用 webhook</li>
+              <li>灯光网关、底盘、云台接口已预留</li>
+              <li>动作策略受静态校验与安全约束</li>
+            </ul>
+          </div>
+          <div class="arch-col">
+            <div class="a-k">Layer 04 · 记忆</div>
+            <h3><span class="dot" style="background:#34d399"></span>成长：越用越熟</h3>
+            <ul>
+              <li>SQLite 事件记忆：时间 / 语义 / 实体三索引</li>
+              <li>一句话教成结构化技能，cron 自动执行</li>
+              <li>执行自评打补丁，版本化 v1 → v2 可回滚</li>
+              <li>纠错留来源，旧帧回放标出位置变化</li>
+              <li>敏感字段入库前脱敏，支持按房间删除</li>
+            </ul>
+          </div>
+        </div>
+        <div class="arch-meta">
+          <span class="chip">端侧门控三路投票</span>
+          <span class="chip amber">模型输出必须带证据才能触发告警</span>
+          <span class="chip teal">模型不可用时降级人工确认</span>
+          <span class="chip">规则层兜底，不猜药名</span>
+        </div>
+        <div class="arch-note">
+          <span><b>为什么不是「调通 API 就算」：</b>没有视觉结论与证据，就没有告警推送与灯光动作。</span>
+          <span><b>隐私默认：</b>只传触发关键帧；人脸、手机号、收件人入库前脱敏。</span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= MODELS ================= -->
+  <section id="models">
+    <div class="wrap">
+      <div class="sec-head">
+        <div class="sec-kicker">Model Roles</div>
+        <h2>四路官方模型，各司其职</h2>
+        <p>模型通过官方 OpenAI 兼容 API 调用，无需在设备上部署；MAP 平台实际模型名以 <code>/v1/models</code> 为准。</p>
+      </div>
+      <div class="model-grid">
+        <div class="model">
+          <div class="name">MiniCPM5-15B-A2.5B</div>
+          <div class="role">规划与工具调用</div>
+          <p>理解一句话任务，决定调用哪个工具、失败是否降级为人工确认。</p>
+          <span class="state">已接入实测</span>
+        </div>
+        <div class="model">
+          <div class="name">MiniCPM-V-4.7-1B</div>
+          <div class="role">场景理解与复核</div>
+          <p>输出结论、置信度与 bbox 证据框；无有效框时四角放大复核，按目标关键词选优。</p>
+          <span class="state">已接入实测</span>
+        </div>
+        <div class="model">
+          <div class="name">MiniCPM-OCR-1.0</div>
+          <div class="role">药盒 / 票据识别</div>
+          <p>整图 + 4 块裁切选优，兼容 Markdown 标题输出；坏 JSON 自动修复，字段脱敏入库。</p>
+          <span class="state">实板已验证</span>
+        </div>
+        <div class="model">
+          <div class="name">VoxCPM2</div>
+          <div class="role">语音合成</div>
+          <p>经 PC 代理把文本合成 WAV 下发板端播放；未配置时回退预录音频并如实记录。</p>
+          <span class="state">实板已验证</span>
+        </div>
+        <div class="model">
+          <div class="name">预装 YOLO</div>
+          <div class="role">端侧门控一路</div>
+          <p>只作为三路门控投票之一，不撑场；真正判断由 MiniCPM-V 复核完成。</p>
+          <span class="state">实板已验证</span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= METRICS ================= -->
+  <section id="metrics">
+    <div class="wrap">
+      <div class="sec-head">
+        <div class="sec-kicker">Evidence</div>
+        <h2>实测数据与可复现证据</h2>
+        <p>每个数字都能在仓库报告、日志或单测里查到；未实测的目标值不会写成结果。</p>
+      </div>
+      <div class="metrics">
+        <div class="metric">
+          <div class="num">99.9<small>%</small></div>
+          <div class="lbl">门控节省视觉调用</div>
+          <div class="desc">实板静止桌面累计 5048 帧检查，仅产生 4 个事件包；30.2s 采样 139 帧、0 触发。</div>
+          <div class="src">demo/gate-eval-20261225-*.json</div>
+        </div>
+        <div class="metric">
+          <div class="num">1.128<small>s</small></div>
+          <div class="lbl">视觉复核均值</div>
+          <div class="desc">真实 MiniCPM-V-4.7-1B 3 次（0.918–1.470s，3/3 带 bbox）；取帧 + 复核合计 1.191s。</div>
+          <div class="src">demo/latency-eval-20261225.json</div>
+        </div>
+        <div class="metric">
+          <div class="num">12/12</div>
+          <div class="lbl">药盒 OCR 合成标签评测</div>
+          <div class="desc">2 盒 × 正常光/微暗光/轻微倾斜 × 2 次全部正确；另有 4/4 基线。</div>
+          <div class="src">agent.med_eval</div>
+        </div>
+        <div class="metric">
+          <div class="num">351</div>
+          <div class="lbl">单元测试全部通过</div>
+          <div class="desc">覆盖规划闭环、工具白名单、技能演化、记忆纠错、门控、通知、数据集工具链与板端契约。</div>
+          <div class="src">python -m unittest discover -s tests</div>
+        </div>
+        <div class="metric">
+          <div class="num">51/51</div>
+          <div class="lbl">八个场景端到端验收</div>
+          <div class="desc">不依赖开发板与 API key 即可复现完整八场景与逐项证据。</div>
+          <div class="src">python -m sim.run_scenarios</div>
+        </div>
+        <div class="metric">
+          <div class="num">HTTP 200</div>
+          <div class="lbl">真实手机推送验收</div>
+          <div class="desc">Server酱 测试通知 + 药盒红/黄卡告警均送达，用户确认微信「方糖」收到。</div>
+          <div class="src">data/notifications.jsonl（本地，不入库）</div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= SCENES ================= -->
+  <section id="scenes">
+    <div class="wrap">
+      <div class="sec-head">
+        <div class="sec-kicker">Scenarios</div>
+        <h2>八个演示场景，实拍与模拟器如实标注</h2>
+        <p>初审实拍固定机位核心链路；底盘、云台、实体灯网关为软件 / 模拟器验证，不在视频里冒充实拍。</p>
+      </div>
+      <div class="scene-grid">
+        <div class="scene"><div class="s-head"><h4>找我的手表充电器</h4><span class="dot-tag real">实板彩排</span></div><p>取帧 → 视觉判断 + 证据框 → 屏幕原图红框结果卡 → 播报入库。</p></div>
+        <div class="scene"><div class="s-head"><h4>药盒 OCR 防误服</h4><span class="dot-tag real">实板已验证</span></div><p>拿错红屏拦阻 + 语音 + urgent 推送；确认才记服药，未确认推 warn。</p></div>
+        <div class="scene"><div class="s-head"><h4>定时吃药提醒</h4><span class="dot-tag real">实板已验证</span></div><p>一句话固化 cron，到点屏幕 + 播报 + 手机推送，同分钟去重。</p></div>
+        <div class="scene"><div class="s-head"><h4>异常告警复核</h4><span class="dot-tag real">实板已触发</span></div><p>门控触发上传 → 视觉复核 + 证据区域 → urgent 推送与语音播报。</p></div>
+        <div class="scene"><div class="s-head"><h4>教一次技能</h4><span class="dot-tag sim">模拟器 + 单测</span></div><p>首次执行被遮挡 → 自评打补丁 → 技能 v1→v2 → 次日成功。</p></div>
+        <div class="scene"><div class="s-head"><h4>语音回溯问答</h4><span class="dot-tag sim">模拟器 + 单测</span></div><p>「我护照放哪了」实体命中最后检出 → 附证据卡回答。</p></div>
+        <div class="scene"><div class="s-head"><h4>联动灯光</h4><span class="dot-tag sim">模拟器 + 单测</span></div><p>「有异常就闪吸顶灯」带 when 条件动作；网关离线降级人工确认。</p></div>
+        <div class="scene"><div class="s-head"><h4>纠错回放 + 底盘避障</h4><span class="dot-tag sim">模拟器 + 单测</span></div><p>纠错改写记忆并升版技能；底盘小步移动 + 红外遇障急停。</p></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= ROADMAP ================= -->
+  <section id="roadmap">
+    <div class="wrap">
+      <div class="sec-head">
+        <div class="sec-kicker">Roadmap &amp; Boundaries</div>
+        <h2>初审低硬件方案，通过后继续长出手脚</h2>
+        <p>不焊接、不接底盘 / 舵机 / 实体灯，只用松果 CAM 自带摄像头、屏幕、扬声器 + PC，先把核心闭环做实、拍清楚。</p>
+      </div>
+      <div class="road-grid">
+        <div class="road">
+          <h3>已实板验证</h3>
+          <div class="r-sub">2026-12-21 到货 · 12-25/26 实板闭环</div>
+          <ul>
+            <li><span class="ck y">✓</span>摄像头出帧、屏幕中文与红框结果卡、触摸 / IMU</li>
+            <li><span class="ck y">✓</span>药盒 OCR 防误服红 / 绿卡与 VoxCPM2 板端播报</li>
+            <li><span class="ck y">✓</span>Server酱 真实手机推送与红 / 黄卡告警</li>
+            <li><span class="ck y">✓</span>端侧门控三路投票、真实触发上传与复核</li>
+          </ul>
+        </div>
+        <div class="road">
+          <h3>模拟器 / 单测验证</h3>
+          <div class="r-sub">不依赖开发板与 API key 可复现</div>
+          <ul>
+            <li><span class="ck p">◆</span>八场景 51/51 验收 + 351 项单测</li>
+            <li><span class="ck p">◆</span>联动灯光（网关离线降级人工确认）</li>
+            <li><span class="ck p">◆</span>底盘 TB6612 小步移动 + 红外避障急停</li>
+            <li><span class="ck p">◆</span>纠错即学习、技能自评升版与旧帧回放</li>
+          </ul>
+        </div>
+        <div class="road">
+          <h3>下一步</h3>
+          <div class="r-sub">通过初审后继续完善</div>
+          <ul>
+            <li><span class="ck n">→</span>接线免焊云台（先 1 轴 Pan）与底盘，实拍联动灯光</li>
+            <li><span class="ck n">→</span>板端原生 TTS / ASR 与 P-256 签名</li>
+            <li><span class="ck n">→</span>采集 800 + 300 张真实数据，LoRA 微调与量化上板</li>
+            <li><span class="ck n">→</span>完整端到端延迟计时与正式素材实拍</li>
+          </ul>
+        </div>
+      </div>
+      <div class="timeline">
+        <div class="tl"><div class="d">12-21</div><b>松果 CAM 到货</b><span>首轮上板自检</span></div>
+        <div class="tl"><div class="d">12-25</div><b>实板闭环</b><span>VoxCPM2 · 药盒防误服</span></div>
+        <div class="tl now"><div class="d">12-26</div><b>手机告警推送</b><span>Server酱 红 / 黄卡验收</span></div>
+        <div class="tl"><div class="d">12-30</div><b>提交初审版</b><span>通过即免费留板</span></div>
+        <div class="tl"><div class="d">01-15</div><b>终版截稿</b><span>补拍修订与加分项</span></div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <div class="foot-grid">
+      <div class="foot-brand">
+        <div class="brand">
+          <span class="mark"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4.2"/><path d="M12 2.6v2.6M12 18.8v2.6M2.6 12h2.6M18.8 12h2.6M5.3 5.3l1.9 1.9M16.8 16.8l1.9 1.9M18.7 5.3l-1.9 1.9M7.2 16.8l-1.9 1.9"/></svg></span>
+          小满 HomeOS
+        </div>
+        <p>端侧先看，云端再想，技能越用越熟。代码 Apache-2.0 开源，配置、密钥与绑定凭据不入库。</p>
+      </div>
+      <div class="foot-links">
+        <div>
+          <h5>仓库</h5>
+          <a href="https://github.com/1192207336/xiaoman-homeos" target="_blank" rel="noopener">GitHub</a>
+          <a href="../README.md">README</a>
+          <a href="architecture.md">架构说明</a>
+          <a href="scenarios.md">八场景验收</a>
+        </div>
+        <div>
+          <h5>参赛材料</h5>
+          <a href="submission.md">投稿作战包</a>
+          <a href="video-script.md">演示分镜</a>
+          <a href="initial-review-plan.md">初审方案</a>
+          <a href="model-card.md">模型卡</a>
+        </div>
+        <div>
+          <h5>复现</h5>
+          <a href="../README.md#快速开始">快速开始</a>
+          <a href="tasks.md">任务与进度</a>
+          <a href="data-card.md">数据卡</a>
+          <a href="open-questions.md">待确认事项</a>
+        </div>
+      </div>
+    </div>
+    <div class="foot-bottom">
+      <span>小满 · 会成长的具身家庭 OS · OpenBMB MiniCPM 火种计划 S2 智能硬件赛道</span>
+      <span>界面为演示示意，实拍与模拟器结果以仓库证据为准</span>
+    </div>
+  </div>
+</footer>
+
+<script>
+(function () {
+  var tabs = Array.prototype.slice.call(document.querySelectorAll('.tab'));
+  var panels = Array.prototype.slice.call(document.querySelectorAll('.flow-panel'));
+  tabs.forEach(function (tab) {
+    tab.addEventListener('click', function () {
+      var key = tab.getAttribute('data-tab');
+      tabs.forEach(function (t) { t.classList.toggle('active', t === tab); });
+      panels.forEach(function (p) { p.classList.toggle('active', p.getAttribute('data-panel') === key); });
+    });
+  });
+
+  var links = Array.prototype.slice.call(document.querySelectorAll('.nav-links a'));
+  var secs = links.map(function (a) { return document.querySelector(a.getAttribute('href')); });
+  if ('IntersectionObserver' in window) {
+    var obs = new IntersectionObserver(function (entries) {
+      entries.forEach(function (e) {
+        if (e.isIntersecting) {
+          links.forEach(function (a, i) { a.classList.toggle('active', secs[i] === e.target); });
+        }
+      });
+    }, { rootMargin: '-30% 0px -55% 0px' });
+    secs.forEach(function (s) { if (s) obs.observe(s); });
+  }
+})();
+</script>
+</body>
+</html>

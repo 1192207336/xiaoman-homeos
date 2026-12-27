@@ -1,6 +1,34 @@
+<div align="center">
+
+![小满 · 会成长的具身家庭 OS](docs/assets/showcase-hero.png)
+
 # 小满 · 会成长的具身家庭 OS（HomeOS）
 
+**把一块松果 CAM 变成会看、会想、会动手、会记住的家庭具身管家。**
+
+`端侧先看` · `云端再想` · `动作落地` · `技能越用越熟`
+
+[![MiniCPM 火种计划 S2](https://img.shields.io/badge/MiniCPM%20火种计划-S2%20智能硬件赛道-ff9a52)](https://openbmb.cn/docs/community/minicpm-spark-program-hardware)
+[![Tests](https://img.shields.io/badge/单测-351%20项通过-brightgreen)](#快速开始)
+[![Scenarios](https://img.shields.io/badge/场景验收-51%2F51-brightgreen)](#八个场景)
+[![Verified](https://img.shields.io/badge/实板已验证-VoxCPM2%20%7C%20OCR%20%7C%20Server酱-5eead4)](#当前进度与已验证事实)
+[![License](https://img.shields.io/badge/License-Apache--2.0-blue)](LICENSE)
+
+[项目展示页](docs/index.html) · [投稿作战包](docs/submission.md) · [演示视频分镜](docs/video-script.md) · [架构说明](docs/architecture.md) · [GitHub](https://github.com/1192207336/xiaoman-homeos)
+
+</div>
+
+## 30 秒看懂
+
 OpenBMB「MiniCPM 火种计划 S2」智能硬件赛道参赛项目（[赛道规则](https://openbmb.cn/docs/community/minicpm-spark-program-hardware) · [松果 CAM 产品说明](https://openbmb.cn/docs/hardware/pineacam/introduction)）。把一块松果 CAM（三脚架固定机位，云台 PWM 接口已预留）变成能教、能记、能自己动手的家庭具身智能体：**端侧先看，云端再想，技能越用越熟。**
+
+- **端侧先看**：帧差 + 预装 YOLO + 声音 / IMU 三路门控，实板静止桌面 5048 帧仅产生 4 个事件包（省 99.9% 视觉调用）。
+- **云端再想**：MiniCPM5-15B 规划与工具调用、MiniCPM-V-4.7-1B 场景理解与证据框、MiniCPM-OCR-1.0 读药盒 / 票据、VoxCPM2 语音合成；走官方 MAP 平台 + 设备级 P-256 签名。
+- **动作落地**：板载 640×480 屏原图红框 / 红绿黄结果卡 + 扬声器播报 + Server酱 手机推送；灯光、底盘、云台接口已预留。
+- **越用越熟**：一句话教成 cron 技能，自评升版可回滚；纠错即改写事件记忆；旧帧可回放定位。
+- **可复现**：不依赖开发板与 API key 可跑通八场景验收 **51/51** 与 **351 项单测**；初审走低硬件方案（[docs/initial-review-plan.md](docs/initial-review-plan.md)）。
+
+## 当前进度与已验证事实
 
 **当前状态（2026-12-26）**：开发板 **2026-12-21 已到货**（签收次日起 14 个自然日，借用期至 2027-01-04；通过初审即可免费留板），已完成第一轮上板自检（清单与实测记录见 [firmware/README.md](firmware/README.md)）：USB 网口 SSH 可连，`harness_server --with-gate` 在板上跑通，摄像头/屏幕中文/PWM 通道/触摸设备/IMU/预装 YOLO/音频通路已实测；镜头保护膜已取下、摄像头画面正常，现场确认无云台舵机，场景 1–4 改固定机位演示；板子已通过 PC 热点连上外网（`/boot/wifi.*` 持久化）；2026-12-25 当前经 USB 网络在线，板端 `upload_url`/`base_url` 已持久配置（`/gate/stats` 显示 `upload_url_configured=true`）；当晚线下验收已开声至 `audio_volume=20`，实板确认右键「稍后提醒」/ IMU 轻敲，真实门控触发上传并落 `ingest.jsonl` 6 条（含 3 条 urgent 告警）与 VoxCPM2 实播。**MAP 设备绑定已完成**，Agent 侧已接设备级 P-256 请求签名并实测官方模型列表、对话、工具调用、视觉复核与 OCR 脱敏（`MiniCPM5-15B-A2.5B` / `MiniCPM-V-4.7-1B` / `MiniCPM-OCR-1.0`）；板端语音端点与灯光网关还没填。已实板验证 **PC 代理 VoxCPM2 → 板端扬声器播报**（SSE 音频流修复 WAV 头后经 `speaker/play_wav` 播放，失败回退预录/板端 TTS；2026-12-25 晚已开声至 `audio_volume=20`，用户确认音量合适）和 **药盒 OCR 防误服闭环**（取帧 → MiniCPM-OCR 提取药名/规格/用法 → 规则核验 → 红/绿结果卡 + 动态播报 → 触摸左半「已服药」或 IMU 轻敲确认 → 写入 SQLite `med_logs`/`events`；拿错药盒红屏拦阻，超时或「稍后提醒」不记为已服药；2026-12-26 结果卡接入手机推送：拿错/无法确认推 `urgent` 红卡告警，核对通过但超时或「稍后提醒」推 `warn` 黄卡告警，绿卡确认不推送；药盒 OCR 改为整图 + 4 块裁切选优，坏 JSON 自动修复；找物四角复核改为四角全查并按目标关键词选最佳候选）。不依赖开发板、不依赖 API key 就能跑通八个演示场景（验收 51/51）和 351 项单测；新增**定时吃药提醒**（一句话教成 cron 技能，到点屏幕显示、播报并推送，不依赖相机、云台和云端；本地调度 `python -m agent.cli schedule` 到点自动触发，支持单次/常驻/预演，同分钟只触发一次；板端未配 TTS 时可用随仓库预录的提醒语音 `firmware/assets/med_reminder.wav` 兜底，上板拷到 `/root/audio/` 即可）、**可选手机推送通道**（`notify.push` 默认落 `data/notifications.jsonl`，配 `notify.webhook_url` 后可同步推送 generic / ntfy / Server酱 / 企业微信机器人，远程失败只记原因不阻塞主流程；本地 HTTP 替身单测 9 项；2026-12-26 已用 Server酱 完成真实手机推送验收（测试通知与药盒红/黄卡告警均 HTTP 200，用户确认微信「方糖」收到））、**自建数据集工具链**（`train/`：标注校验/统计/分层切分/SFT 导出、区域马赛克/模糊+去 EXIF 脱敏、视觉模型逐张预测与 recall/FPR/证据框 IoU 评测报告，33 项单测；仍无真实数据与权重，剩本人采集、许可确认与 GPU 训练）、**底盘小步移动与红外避障急停**（`chassis.move`，TB6612 + 双侧红外驱动已实现并有单测；配件已到货，初审不接线，作为软件/模拟器验证）、**纠错即学习**（一句纠正同步改写事件记忆、升版关联技能并留来源）和**空间记忆回放**（回放旧帧与红框、标出位置变化与过期提醒）。**初审走低硬件方案：不焊接、不接底盘/舵机/实体灯，只用板载摄像头/屏幕/扬声器 + PC，详见 [docs/initial-review-plan.md](docs/initial-review-plan.md)。** 投稿要交什么见 [docs/submission.md](docs/submission.md)，进度见 [docs/tasks.md](docs/tasks.md)。
 
@@ -201,6 +229,7 @@ python -m agent.cli notify --level info --title "小满推送自检" --body "本
 
 | 文档 | 内容 |
 | --- | --- |
+| [docs/index.html](docs/index.html) | 项目展示页：一页看懂亮点、四段高光链路、架构、实测数据与路线图（浏览器直接打开） |
 | [docs/submission.md](docs/submission.md) | 投稿作战包：表单可粘贴文案、初审三条硬验收自检表、投稿前清单 |
 | [docs/initial-review-plan.md](docs/initial-review-plan.md) | 初审低硬件方案：不焊接、不接底盘/舵机/灯，只用板载摄像头/屏幕/扬声器 + PC |
 | [docs/video-script.md](docs/video-script.md) | 3–4 分钟初审演示视频分镜（画面、旁白、实拍/模拟标注与备份方案） |
