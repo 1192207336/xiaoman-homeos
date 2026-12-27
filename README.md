@@ -8,11 +8,11 @@
 
 `端侧先看` · `云端再想` · `动作落地` · `技能越用越熟`
 
-[![MiniCPM 火种计划 S2](https://img.shields.io/badge/MiniCPM%20火种计划-S2%20智能硬件赛道-ff9a52)](https://openbmb.cn/docs/community/minicpm-spark-program-hardware)
-[![Tests](https://img.shields.io/badge/单测-351%20项通过-brightgreen)](#快速开始)
-[![Scenarios](https://img.shields.io/badge/场景验收-51%2F51-brightgreen)](#八个场景)
-[![Verified](https://img.shields.io/badge/实板已验证-VoxCPM2%20%7C%20OCR%20%7C%20Server酱-5eead4)](#当前进度与已验证事实)
-[![License](https://img.shields.io/badge/License-Apache--2.0-blue)](LICENSE)
+[![MiniCPM 火种计划](https://img.shields.io/badge/MiniCPM%20%E7%81%AB%E7%A7%8D%E8%AE%A1%E5%88%92-S2%20%E6%99%BA%E8%83%BD%E7%A1%AC%E4%BB%B6%E8%B5%9B%E9%81%93-ff9a52)](https://openbmb.cn/docs/community/minicpm-spark-program-hardware)
+[![Tests](https://img.shields.io/badge/Tests-%E5%8D%95%E6%B5%8B%20351%20%E9%A1%B9%E9%80%9A%E8%BF%87-brightgreen)](#快速开始)
+[![Scenarios](https://img.shields.io/badge/Scenarios-%E5%9C%BA%E6%99%AF%E9%AA%8C%E6%94%B6%2051%2F51-brightgreen)](#八个场景)
+[![Verified](https://img.shields.io/badge/Verified-%E5%AE%9E%E6%9D%BF%E5%B7%B2%E9%AA%8C%E8%AF%81%20VoxCPM2%20%C2%B7%20OCR%20%C2%B7%20Server%E9%85%B1-5eead4)](#当前进度与已验证事实)
+[![License](https://img.shields.io/badge/License-Apache-2.0-blue)](LICENSE)
 
 [项目展示页](docs/index.html) · [投稿作战包](docs/submission.md) · [演示视频分镜](docs/video-script.md) · [架构说明](docs/architecture.md) · [GitHub](https://github.com/1192207336/xiaoman-homeos)
 
