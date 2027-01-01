@@ -48,9 +48,13 @@ def _parse_field(spec: str, lo: int, hi: int) -> Set[int]:
 
 
 class CronSpec:
-    """5 段 cron（分 时 日 月 周）。支持 * , - / 与列表；日/周同时非 * 时取并集。"""
+    """5 段 cron（分 时 日 月 周），可选每隔 N 天（从 anchor 日期起算）。
 
-    def __init__(self, expr: str):
+    支持 * , - / 与列表；日/周同时非 * 时取并集。
+    `every_days=2` 用于「隔一天」：不依赖 `*/2` 的日号，跨月也不会连触发两天。
+    """
+
+    def __init__(self, expr: str, every_days: int = 1, anchor: str = ""):
         parts = expr.split()
         if len(parts) != 5:
             raise ValueError("cron 需要 5 段（分 时 日 月 周），收到 %d 段: %r" % (len(parts), expr))
@@ -62,9 +66,29 @@ class CronSpec:
         self.dows = {d % 7 for d in _parse_field(parts[4], 0, 7)}  # 7 视为周日
         self.dom_restricted = parts[2].strip() not in ("*", "?")
         self.dow_restricted = parts[4].strip() not in ("*", "?")
+        try:
+            self.every_days = int(every_days)
+        except (TypeError, ValueError):
+            raise ValueError("every_days 需要正整数，收到 %r" % (every_days,))
+        if not 1 <= self.every_days <= 30:
+            raise ValueError("every_days 取值范围 1-30，收到 %s" % self.every_days)
+        self.anchor = None
+        if self.every_days > 1:
+            if not str(anchor or "").strip():
+                raise ValueError("every_days=%d 需要 anchor 起始日期（YYYY-MM-DD）" % self.every_days)
+            try:
+                self.anchor = datetime.strptime(str(anchor).strip(), "%Y-%m-%d").date()
+            except ValueError:
+                raise ValueError("anchor 需要 YYYY-MM-DD 日期，收到 %r" % (anchor,))
+
+    def _cadence_ok(self, d) -> bool:
+        if self.every_days <= 1:
+            return True
+        delta = (d - self.anchor).days
+        return delta >= 0 and delta % self.every_days == 0
 
     def _day_matches(self, d) -> bool:
-        if d.month not in self.months:
+        if d.month not in self.months or not self._cadence_ok(d):
             return False
         dow = (d.weekday() + 1) % 7  # 周一=1 … 周日=0
         dom_ok = d.day in self.doms
@@ -96,7 +120,18 @@ class CronSpec:
         return None
 
     def __repr__(self) -> str:
+        if self.every_days > 1:
+            return "CronSpec(%r, every_days=%d, anchor=%r)" % (
+                self.expr, self.every_days, self.anchor.isoformat())
         return "CronSpec(%r)" % self.expr
+
+
+def trigger_cron_spec(trigger: Dict[str, Any]) -> CronSpec:
+    """技能 trigger → CronSpec；支持 trigger.every_days / trigger.anchor。"""
+    trigger = trigger or {}
+    return CronSpec(str(trigger.get("cron", "")),
+                    every_days=int(trigger.get("every_days", 1) or 1),
+                    anchor=str(trigger.get("anchor", "") or ""))
 
 
 def validate_cron(expr: str) -> Optional[str]:
@@ -181,11 +216,12 @@ def validate_skill(skill: Skill, registry: ToolRegistry, max_steps: int = 8,
     ttype = (skill.trigger or {}).get("type")
     if ttype not in TRIGGER_TYPES:
         problems.append("trigger.type=%r 不支持（%s）" % (ttype, "/".join(sorted(TRIGGER_TYPES))))
+    schedule_spec = None
     if ttype == "schedule":
-        cron = (skill.trigger or {}).get("cron", "")
-        err = validate_cron(cron)
-        if err:
-            problems.append("trigger.cron 不合法: %s" % err)
+        try:
+            schedule_spec = trigger_cron_spec(skill.trigger or {})
+        except (ValueError, IndexError, TypeError) as e:
+            problems.append("trigger.cron 不合法: %s" % e)
     if not skill.steps:
         problems.append("steps 为空")
     if len(skill.steps) > max_steps:
@@ -217,18 +253,18 @@ def validate_skill(skill: Skill, registry: ToolRegistry, max_steps: int = 8,
             problems.append("fallback 含未知动作 %r（允许 %s）" % (action, "/".join(sorted(FALLBACK_ACTIONS))))
 
     # 时段冲突：定时触发落在静默时段内且要主动播报
-    if quiet_hours and ttype == "schedule" and parse_quiet_hours(quiet_hours):
-        cron = (skill.trigger or {}).get("cron", "")
-        if not validate_cron(cron):
-            spec = CronSpec(cron)
-            probe = datetime(2026, 1, 5, 0, 0)  # 任意一周的周一
-            nxt = spec.next_after(probe)
-            if nxt and in_quiet_hours(nxt, quiet_hours):
-                speaks = [s for s in skill.steps if s.get("tool") == "speaker.speak"
-                          and (s.get("args") or {}).get("level", "info") != "urgent"]
-                if speaks:
-                    problems.append("触发时刻 %s 落在静默时段 %s 内，且步骤含非 urgent 播报"
-                                    % (nxt.strftime("%H:%M"), quiet_hours))
+    if quiet_hours and ttype == "schedule" and schedule_spec is not None \
+            and parse_quiet_hours(quiet_hours):
+        probe = datetime(2026, 1, 5, 0, 0)  # 任意一周的周一
+        nxt = schedule_spec.next_after(probe)
+        if nxt and in_quiet_hours(nxt, quiet_hours):
+            speaks = [s for s in skill.steps
+                      if (s.get("tool") == "speaker.speak"
+                          and (s.get("args") or {}).get("level", "info") != "urgent")
+                      or s.get("tool") == "med.remind_confirm"]
+            if speaks:
+                problems.append("触发时刻 %s 落在静默时段 %s 内，且步骤含非 urgent 播报"
+                                % (nxt.strftime("%H:%M"), quiet_hours))
     return problems
 
 

@@ -60,18 +60,50 @@ def parse_light(text: str) -> Optional[Tuple[str, str]]:
     return "all", state
 
 
+_DOSE_TOKEN = r"(半片|半颗|半粒|[0-9]+(?:\.[0-9]+)?片|[0-9]+颗|[一二两三四五六七八九十]+片|[一二两三四五六七八九十]+颗)"
+
+
+def parse_med_plan(text: str) -> Optional[Dict[str, str]]:
+    """「吃半片非布司他」「吃非布司他半片」→ {name, dose}；没有明确剂量则返回 None。"""
+    if not text:
+        return None
+    patterns = [
+        r"(?:吃|服用|服)\s*" + _DOSE_TOKEN + r"\s*([\u4e00-\u9fffA-Za-z][\u4e00-\u9fffA-Za-z0-9]{1,11})",
+        r"(?:吃|服用|服)\s*([\u4e00-\u9fffA-Za-z][\u4e00-\u9fffA-Za-z0-9]{1,11})\s*" + _DOSE_TOKEN,
+    ]
+    for pat in patterns:
+        m = re.search(pat, text)
+        if not m:
+            continue
+        if pat == patterns[0]:
+            dose_raw, name = m.group(1), m.group(2)
+        else:
+            name, dose_raw = m.group(1), m.group(2)
+        name = re.split(r"然后|并且|而且|就|再|提醒|确认|以后|每天|隔天|隔一天", name)[0]
+        name = name.strip("的")
+        if len(name) < 2 or name in ("药", "吃药", "服药", "用药"):
+            continue
+        dose = "半片" if dose_raw in ("半颗", "半粒") else dose_raw
+        return {"name": name, "dose": dose}
+    return None
+
+
 def parse_reminder(text: str) -> Optional[Dict[str, Any]]:
-    """「每天 8 点提醒我吃药」→ 纯提醒模板；不拍照、不依赖云台和云端。"""
-    if not re.search(r"(吃药|服药|用药)", text):
+    """「每天 8 点提醒我吃药」→ 纯提醒模板；带药名+剂量（如吃半片非布司他）走拍照留证模板。"""
+    plan = parse_med_plan(text)
+    if not re.search(r"(吃药|服药|用药)", text) and plan is None:
         return None
     if not re.search(r"(提醒|叫我|闹钟|该|记得)", text):
         return None
-    return {
+    out = {
         "title": "该吃药了",
         "body": "到点了，记得按时吃药（{{time}}）",
         "speech": "提醒你：该吃药了。",
         "notify_title": "吃药提醒",
     }
+    if plan:
+        out["plan"] = plan
+    return out
 
 
 def _cn_to_int(token: str) -> Optional[int]:
@@ -110,12 +142,18 @@ def parse_clock(text: str) -> Optional[Tuple[int, int]]:
     return hour, minute
 
 
-def parse_trigger(text: str) -> Dict[str, Any]:
+def parse_trigger(text: str, now: Optional[datetime] = None) -> Dict[str, Any]:
     """识别触发方式：定时 / 事件 / 语音 / 手动。"""
     if re.search(r"(如果|当|一旦|要是).{0,20}(时|的话|就)", text):
         cond = re.sub(r"^(如果|当|一旦|要是)", "", text)
         cond = re.split(r"(时|的话|就)", cond)[0].strip()
         return {"type": "event", "on": cond or text}
+
+    if re.search(r"隔一天|隔天|每隔一天|每两天|每2天|每两日|每2日|两天一次", text):
+        hour, minute = parse_clock(text) or (8, 0)
+        anchor = (now or datetime.now()).strftime("%Y-%m-%d")
+        return {"type": "schedule", "cron": "%d %d * * *" % (minute, hour),
+                "every_days": 2, "anchor": anchor}
 
     if "每小时" in text:
         return {"type": "schedule", "cron": "0 * * * *"}
@@ -177,10 +215,41 @@ def propose_skill(text: str, registry: ToolRegistry, store: Optional[SkillStore]
                   now: Optional[datetime] = None, burst: int = 3) -> Skill:
     """规则解析出候选技能（尚未入库）。"""
     now = now or datetime.now()
-    trigger = parse_trigger(text)
+    trigger = parse_trigger(text, now=now)
 
     reminder = parse_reminder(text)
     if reminder:
+        if reminder.get("plan"):
+            plan = reminder["plan"]
+            if trigger.get("type") == "schedule":
+                skill_id = ("med_every_other_day"
+                            if int(trigger.get("every_days", 1) or 1) == 2
+                            else "med_photo_reminder")
+            elif trigger.get("type") == "voice":
+                skill_id = "voice_med_reminder_photo"
+            else:
+                skill_id = "manual_med_reminder_photo"
+            if store is not None:
+                existing = store.versions(skill_id)
+                if existing:
+                    skill_id = "%s_%d" % (skill_id, len(existing) + 1)
+            steps = [{
+                "tool": "med.remind_confirm",
+                "args": {"expected": plan["name"], "dose": plan["dose"],
+                         "preset": "home", "confirm_timeout": 45},
+            }]
+            return Skill(
+                skill_id=skill_id,
+                version=1,
+                description=text.strip(),
+                trigger=trigger,
+                preconditions=[],
+                steps=steps,
+                success_criteria=["提醒已显示并播报"],
+                fallback=["retry_once", "notify_human"],
+                source_text=text.strip(),
+                created=now.replace(microsecond=0).isoformat(),
+            )
         if trigger.get("type") == "schedule":
             skill_id = "daily_med_reminder"
         elif trigger.get("type") == "voice":
@@ -292,8 +361,15 @@ def describe(skill: Skill) -> str:
         cron = trigger.get("cron", "")
         parts = cron.split()
         if len(parts) == 5:
-            when = "%s %02d:%02d" % ("每天" if parts[4] == "*" else "每周" + parts[4],
-                                     int(parts[1]), int(parts[0]))
+            cadence = "每天" if parts[4] == "*" else "每周" + parts[4]
+            every = int(trigger.get("every_days", 1) or 1)
+            if every > 1:
+                cadence = "每%d天（隔一天）" % every if every == 2 else "每%d天" % every
+                anchor = trigger.get("anchor", "")
+                when = "%s %02d:%02d（从 %s 起）" % (cadence, int(parts[1]),
+                                                    int(parts[0]), anchor)
+            else:
+                when = "%s %02d:%02d" % (cadence, int(parts[1]), int(parts[0]))
         else:
             when = cron
     elif trigger.get("type") == "event":
@@ -302,6 +378,13 @@ def describe(skill: Skill) -> str:
         when = "听到「%s」时" % trigger.get("phrase", "")
     else:
         when = "你手动触发时"
+
+    med_step = next((s for s in skill.steps if s.get("tool") == "med.remind_confirm"), None)
+    if med_step:
+        a = med_step.get("args") or {}
+        return ("我学会了「%s」：%s 提醒你吃「%s%s」，确认时立即拍照留证并记入用药日志，"
+                "超时或点稍后提醒只记未确认、不记已服药。确认吗？" % (
+                    skill.skill_id, when, a.get("dose", ""), a.get("expected", "")))
 
     if not any(s.get("tool") in ("camera.capture", "vision.judge", "ptz.goto", "ptz.move")
                for s in skill.steps):

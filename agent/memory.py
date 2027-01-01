@@ -233,6 +233,7 @@ CREATE TABLE IF NOT EXISTS med_logs (
     spoken_text TEXT DEFAULT '',
     event_id INTEGER,
     frame_path TEXT DEFAULT '',
+    confirm_frame_path TEXT DEFAULT '',
     skill_id TEXT DEFAULT '',
     FOREIGN KEY(event_id) REFERENCES events(id) ON DELETE SET NULL
 );
@@ -250,7 +251,15 @@ class EventStore:
         self.conn.row_factory = sqlite3.Row
         self.conn.execute("PRAGMA foreign_keys = ON")
         self.conn.executescript(_SCHEMA)
+        self._migrate()
         self.conn.commit()
+
+    def _migrate(self) -> None:
+        """兼容旧库：给已存在的 med_logs 补拍照留证列。"""
+        cols = {row["name"] for row in self.conn.execute("PRAGMA table_info(med_logs)")}
+        if "confirm_frame_path" not in cols:
+            self.conn.execute(
+                "ALTER TABLE med_logs ADD COLUMN confirm_frame_path TEXT DEFAULT ''")
 
     def close(self) -> None:
         self.conn.close()
@@ -420,17 +429,20 @@ class EventStore:
                     ocr_fields: Optional[Dict[str, Any]] = None,
                     confirmed: bool = False, confirm_source: str = "",
                     confirm_button: str = "", event_id: Optional[int] = None,
-                    frame_path: str = "", spoken_text: str = "", skill_id: str = "",
+                    frame_path: str = "", confirm_frame_path: str = "",
+                    spoken_text: str = "", skill_id: str = "",
                     room: str = "") -> int:
         cur = self.conn.execute(
             "INSERT INTO med_logs (ts, day, room, verdict, expected, observed_name, dose,"
             " rule_json, ocr_json, confirmed, confirm_source, confirm_button, spoken_text,"
-            " event_id, frame_path, skill_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            " event_id, frame_path, confirm_frame_path, skill_id)"
+            " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (ts.replace(microsecond=0).isoformat(), ts.strftime("%Y-%m-%d"), room, verdict,
              expected, observed_name, dose, json.dumps(rule or {}, ensure_ascii=False),
              json.dumps(ocr_fields or {}, ensure_ascii=False), 1 if confirmed else 0,
              confirm_source, confirm_button, spoken_text,
-             int(event_id) if event_id is not None else None, frame_path, skill_id),
+             int(event_id) if event_id is not None else None, frame_path,
+             confirm_frame_path, skill_id),
         )
         self.conn.commit()
         return int(cur.lastrowid)
@@ -452,7 +464,10 @@ class EventStore:
             "rule": rule, "ocr_fields": ocr, "confirmed": bool(row["confirmed"]),
             "confirm_source": row["confirm_source"], "confirm_button": row["confirm_button"],
             "spoken_text": row["spoken_text"], "event_id": row["event_id"],
-            "frame_path": row["frame_path"], "skill_id": row["skill_id"] or "",
+            "frame_path": row["frame_path"],
+            "confirm_frame_path": (row["confirm_frame_path"] or "")
+            if "confirm_frame_path" in row.keys() else "",
+            "skill_id": row["skill_id"] or "",
         }
 
     def get_med_log(self, log_id: int) -> Optional[Dict[str, Any]]:

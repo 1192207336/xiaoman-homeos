@@ -12,8 +12,11 @@ from __future__ import annotations
 import json
 import uuid
 from datetime import datetime
+from pathlib import Path
 from typing import Any, Dict, List
 
+from ..med_reminder import (CONFIRM_BUTTON, LATER_BUTTON, capture_confirm_photo,
+                            photo_dir_for, record_reminder_outcome)
 from ..notify import push_remote
 from ..replay import build_replay
 from ..safety import in_quiet_hours
@@ -152,6 +155,158 @@ def _ui_wait_confirm(args: Dict[str, Any], ctx: ToolContext) -> Dict[str, Any]:
             "y": int(result.get("y", 0)),
             "elapsed_s": float(result.get("elapsed_s", 0.0)),
             "timed_out": bool(result.get("timed_out", result.get("source") == "timeout"))}
+
+
+def _med_remind_confirm(args: Dict[str, Any], ctx: ToolContext) -> Dict[str, Any]:
+    """吃药提醒 → 确认 → 确认瞬间拍照留证 → 写入 med_logs/events。"""
+    if ctx.memory is None:
+        raise ToolError("记忆库不可用，无法记录用药与留证照片")
+    expected = str(args["expected"]).strip()
+    dose = str(args.get("dose") or "半片").strip()
+    preset = args.get("preset") or ctx.current_preset or "home"
+    timeout = max(0.0, min(float(args.get("confirm_timeout", 45.0)), 60.0))
+    push_enabled = bool(args.get("push", True))
+    ts = _now(ctx)
+    room = str(args.get("room") or preset)
+    skill_id = ctx.skill_id or "med_every_other_day"
+    buttons = [CONFIRM_BUTTON, LATER_BUTTON]
+    place = "半颗药" if "半" in dose else "药"
+    title = ("该吃药了：%s" % expected)[:24]
+    body = ("今天吃%s%s\n请把%s放在镜头前\n再点「%s」或轻敲板子"
+            % (dose, expected, place, CONFIRM_BUTTON))[:120]
+    card = _screen_show({"title": title, "body": body, "buttons": buttons,
+                         "theme": "warn"}, ctx)
+    reminder_text = ("提醒你：今天该吃%s%s了。请把%s放在镜头前，然后点%s确认。"
+                     % (dose, expected, place, CONFIRM_BUTTON))
+    speak = _speaker_speak({"text": reminder_text, "level": "info"}, ctx)
+    reminder_push: Dict[str, Any] = {}
+    if push_enabled:
+        reminder_push = _notify_push({
+            "level": "info", "title": ("吃药提醒：%s%s" % (dose, expected))[:40],
+            "body": reminder_text[:300],
+        }, ctx)
+
+    try:
+        confirm = ctx.backend.ui_wait_confirm(timeout=timeout, buttons=buttons,
+                                              allow_imu=True) or {}
+    except Exception as e:
+        confirm = {"confirmed": False, "source": "error", "button": "",
+                   "timed_out": False, "error": "%s: %s" % (type(e).__name__, e)}
+    clicked = bool(confirm.get("confirmed"))
+    source = str(confirm.get("source", "timeout"))
+    button = str(confirm.get("button", ""))
+    timed_out = bool(confirm.get("timed_out", source == "timeout"))
+    confirm_obs = {
+        "confirmed": clicked, "source": source, "button": button,
+        "x": int(confirm.get("x", 0)), "y": int(confirm.get("y", 0)),
+        "elapsed_s": float(confirm.get("elapsed_s", 0.0)),
+        "timed_out": timed_out,
+    }
+    if confirm.get("error"):
+        confirm_obs["error"] = str(confirm["error"])
+
+    photo: Dict[str, Any] = {}
+    recorded = False
+    if clicked:
+        frames_dir = getattr(ctx.config, "frames_dir", None)
+        photo = capture_confirm_photo(
+            ctx.backend, preset,
+            photo_dir_for(ctx.config, Path(frames_dir) if frames_dir else None), ts)
+        recorded = bool(photo.get("ok"))
+        reason = "confirmed" if recorded else "photo_failed"
+    elif timed_out or source == "timeout":
+        reason = "timeout"
+    elif button == LATER_BUTTON:
+        reason = "later"
+    else:
+        reason = "unconfirmed"
+
+    if recorded:
+        frame = dict(photo.get("frame") or {})
+        ctx.remember_frame(frame)
+        ctx.last_frames = [frame.get("id", "")]
+        final_body = ("%s%s · 已拍照留证\n%s" % (
+            dose, expected, ts.strftime("%Y-%m-%d %H:%M:%S")))[:120]
+        final_card = _screen_show({
+            "title": "已记录服药", "body": final_body, "buttons": [],
+            "theme": "ok", "image": frame.get("id", ""),
+        }, ctx)
+        final_text = "已记录服药，%s%s，已拍照留证。" % (dose, expected)
+        final_speak = _speaker_speak({"text": final_text, "level": "info"}, ctx)
+        alert: Dict[str, Any] = {}
+        alert_push: Dict[str, Any] = {}
+    else:
+        if reason == "photo_failed":
+            final_body = ("已点击已服药，但拍照失败，未记为已服药\n"
+                          "请把%s放在镜头前重试" % place)
+            final_text = "拍照失败，未记录服药。请把药放在镜头前再试一次。"
+            alert = {"level": "warn", "title": "小满用药提醒：拍照失败未记录",
+                     "body": "%s%s 确认时拍照失败，未记为已服药，请重试。"
+                             % (dose, expected)}
+        else:
+            how = "等待确认超时" if reason == "timeout" else (
+                "点了「稍后提醒」" if reason == "later" else "未完成确认")
+            final_body = "未记录为已服药\n可稍后重新提醒"
+            final_text = "未确认服药，未记入用药日志。"
+            alert = {"level": "warn", "title": "小满用药提醒：未确认服药",
+                     "body": "到了吃药时间：%s%s，但%s，未记入用药日志。"
+                             % (dose, expected, how)}
+        final_card = _screen_show({
+            "title": "拍照失败 未记录" if reason == "photo_failed" else "未确认服药",
+            "body": final_body, "buttons": [], "theme": "warn",
+        }, ctx)
+        final_speak = _speaker_speak({"text": final_text, "level": "warn"}, ctx)
+        alert_push = _notify_push({
+            "level": alert["level"], "title": alert["title"], "body": alert["body"],
+            "evidence": [photo.get("frame_id", "")] if photo.get("frame_id") else [],
+        }, ctx) if push_enabled else {}
+
+    event_id, med_log_id, summary = record_reminder_outcome(
+        ctx.memory, ts=ts, room=room, expected=expected, dose=dose,
+        outcome="taken" if recorded else reason,
+        confirm_source=source, confirm_button=button,
+        photo_path=photo.get("path", "") if recorded else "",
+        photo_error=photo.get("error", "") if clicked and not recorded else "",
+        skill_id=skill_id, spoken_text=final_text)
+    photo_obs = {k: photo.get(k) for k in
+                 ("ok", "path", "source_path", "frame_id", "preset", "size",
+                  "attempts", "error")} if clicked else {
+        "ok": False, "path": "", "source_path": "", "frame_id": "", "preset": preset,
+        "size": 0, "attempts": 0, "error": ""}
+    push_obs = {
+        "reminder": bool(reminder_push),
+        "reminder_pushed": bool(reminder_push.get("pushed", False)),
+        "reminder_id": str(reminder_push.get("id", "")),
+        "reminder_remote": dict(reminder_push.get("remote") or {}),
+        "alert": bool(alert_push),
+        "alert_pushed": bool(alert_push.get("pushed", False)),
+        "alert_id": str(alert_push.get("id", "")),
+        "alert_remote": dict(alert_push.get("remote") or {}),
+    }
+    return {
+        "ts": ts.replace(microsecond=0).isoformat(),
+        "expected": expected, "dose": dose, "room": room, "preset": preset,
+        "card": {"theme": "warn", "title": title, "body": body,
+                 "buttons": buttons, "rendered": card.get("rendered", False),
+                 "shown": card.get("shown", False)},
+        "reminder_text": reminder_text, "speak": speak,
+        "push": push_obs,
+        "confirm": confirm_obs,
+        "clicked": clicked, "confirmed": recorded, "recorded": recorded,
+        "reason": reason,
+        "photo": photo_obs,
+        "final_card": {"theme": "ok" if recorded else "warn",
+                       "title": "已记录服药" if recorded else (
+                           "拍照失败 未记录" if reason == "photo_failed" else "未确认服药"),
+                       "body": final_body,
+                       "rendered": final_card.get("rendered", False),
+                       "image": photo.get("frame_id", "") if recorded else ""},
+        "final_speak": final_speak,
+        "alert": alert_push if not recorded else None,
+        "summary": summary,
+        "event_id": event_id, "med_log_id": med_log_id,
+        "written": bool(event_id is not None and med_log_id is not None),
+    }
 
 
 def _memory_replay(args: Dict[str, Any], ctx: ToolContext) -> Dict[str, Any]:
@@ -490,6 +645,32 @@ def build_registry() -> ToolRegistry:
         },
         handler=_ocr_extract,
         category="cloud",
+    ))
+    reg.register(ToolSpec(
+        name="med.remind_confirm",
+        description=("吃药提醒闭环：屏幕显示提醒卡并等待点按/轻敲确认；确认后立刻抓一帧留证照片，"
+                     "保存到 data/med_photos/ 并写入 med_logs/events；超时、稍后提醒或拍照失败"
+                     "都只记未确认，不记为已服药。"),
+        parameters={
+            "type": "object",
+            "properties": {
+                "expected": {"type": "string", "minLength": 1, "maxLength": 24,
+                             "description": "药名，如 非布司他"},
+                "dose": {"type": "string", "minLength": 1, "maxLength": 16,
+                         "description": "本次剂量，如 半片"},
+                "preset": {"type": "string", "enum": PRESETS,
+                           "description": "确认拍照机位，缺省 home"},
+                "room": {"type": "string", "maxLength": 24,
+                         "description": "写入记忆的房间名，缺省用 preset"},
+                "confirm_timeout": {"type": "number", "minimum": 0, "maximum": 60,
+                                    "description": "等待确认秒数，默认 45"},
+                "push": {"type": "boolean",
+                         "description": "是否推送提醒/未确认告警，默认 true"},
+            },
+            "required": ["expected"],
+            "additionalProperties": False,
+        },
+        handler=_med_remind_confirm,
     ))
     reg.register(ToolSpec(
         name="notify.push",

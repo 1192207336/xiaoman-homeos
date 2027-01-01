@@ -1,0 +1,41 @@
+{
+  "events": [
+    {
+      "id": 1,
+      "ts": "2027-01-01T08:00:00",
+      "day": "2027-01-01",
+      "room": "home",
+      "kind": "med",
+      "entity": "非布司他",
+      "summary": "已服药：半片非布司他（拍照留证）",
+      "confidence": 0.98,
+      "skill_id": "med_every_other_day",
+      "result": "confirmed",
+      "frame_path": ".tmp\\board_med_every_other_1\\med_photos\\med_confirm_20270101-080000_234152-home-0.jpg",
+      "bbox": "[]",
+      "ocr_text": ""
+    }
+  ],
+  "med_logs": [
+    {
+      "id": 1,
+      "ts": "2027-01-01T08:00:00",
+      "day": "2027-01-01",
+      "room": "home",
+      "verdict": "reminder",
+      "expected": "非布司他",
+      "observed_name": "",
+      "dose": "半片",
+      "rule_json": "{\"name\": \"非布司他\", \"dose\": \"半片\", \"cadence\": \"every_other_day\"}",
+      "ocr_json": "{}",
+      "confirmed": 1,
+      "confirm_source": "touch",
+      "confirm_button": "已服药",
+      "spoken_text": "已记录服药，半片非布司他，已拍照留证。",
+      "event_id": 1,
+      "frame_path": ".tmp\\board_med_every_other_1\\med_photos\\med_confirm_20270101-080000_234152-home-0.jpg",
+      "confirm_frame_path": ".tmp\\board_med_every_other_1\\med_photos\\med_confirm_20270101-080000_234152-home-0.jpg",
+      "skill_id": "med_every_other_day"
+    }
+  ]
+}

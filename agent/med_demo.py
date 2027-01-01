@@ -351,6 +351,8 @@ def main(argv=None) -> int:
         print("核验结论：%s（%s）" % (v["verdict"], "；".join(v["reasons"])))
         if result["ocr"].get("error"):
             print("OCR 错误：%s" % result["ocr"]["error"])
+        if result["ocr"].get("rotated_deg"):
+            print("OCR 兜底：原角度未识别，旋转 %s° 后读出" % result["ocr"]["rotated_deg"])
         print("屏幕卡片：theme=%s title=%s buttons=%s rendered=%s"
               % (result["card"]["theme"], result["card"]["title"],
                  result["card"]["buttons"], result["screen"].get("rendered")))
@@ -384,6 +386,7 @@ def main(argv=None) -> int:
         print(json.dumps({
             "verdict": v["verdict"], "expected": v["expected"],
             "observed_name": v["observed_name"], "dose": v["observed_dose"],
+            "rotated_deg": result["ocr"].get("rotated_deg") or 0,
             "confirmed": result["confirmed"], "source": c.get("source"),
             "button": c.get("button"), "event_id": result["event_id"],
             "med_log_id": result["med_log_id"], "frame_path": result["frame_path"],

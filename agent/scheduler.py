@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
 from .review import apply_run
-from .skills import CronSpec, Skill, SkillStore
+from .skills import CronSpec, Skill, SkillStore, trigger_cron_spec
 
 
 def slot_key(now: datetime) -> str:
@@ -25,8 +25,8 @@ def _spec(skill: Skill) -> Optional[CronSpec]:
     if trigger.get("type") != "schedule":
         return None
     try:
-        return CronSpec(str(trigger.get("cron", "")))
-    except (ValueError, IndexError):
+        return trigger_cron_spec(trigger)
+    except (ValueError, IndexError, TypeError):
         return None
 
 
@@ -75,9 +75,13 @@ def upcoming(store: SkillStore, now: datetime) -> List[Dict[str, Any]]:
         if spec is None:
             continue
         nxt = spec.next_after(now)
-        out.append({"skill_id": skill.skill_id, "version": skill.version,
-                    "cron": spec.expr,
-                    "next_at": nxt.replace(microsecond=0).isoformat() if nxt else ""})
+        item = {"skill_id": skill.skill_id, "version": skill.version,
+                "cron": spec.expr,
+                "next_at": nxt.replace(microsecond=0).isoformat() if nxt else ""}
+        if spec.every_days > 1:
+            item["every_days"] = spec.every_days
+            item["anchor"] = spec.anchor.isoformat()
+        out.append(item)
     out.sort(key=lambda x: (x["next_at"] or "9999", x["skill_id"]))
     return out
 
@@ -95,20 +99,31 @@ def tick(cfg: Any, now: datetime, *, runtime_factory: Callable[[datetime], Any],
         return []
     slot = slot_key(now)
     if dry_run:
-        return [{"skill_id": s.skill_id, "version": s.version,
-                 "cron": _spec(s).expr, "slot": slot, "executed": False}
-                for s in due]
+        out = []
+        for s in due:
+            spec = _spec(s)
+            item = {"skill_id": s.skill_id, "version": s.version,
+                    "cron": spec.expr, "slot": slot, "executed": False}
+            if spec.every_days > 1:
+                item["every_days"] = spec.every_days
+                item["anchor"] = spec.anchor.isoformat()
+            out.append(item)
+        return out
 
     results: List[Dict[str, Any]] = []
     rt = runtime_factory(now)
     try:
         for skill in due:
+            spec = _spec(skill)
             entry: Dict[str, Any] = {
                 "skill_id": skill.skill_id, "version": skill.version,
-                "cron": _spec(skill).expr, "slot": slot, "executed": True,
+                "cron": spec.expr, "slot": slot, "executed": True,
                 "status": "", "eval": "", "upgraded": False, "run_id": "",
                 "version_after": skill.version, "error": "",
             }
+            if spec.every_days > 1:
+                entry["every_days"] = spec.every_days
+                entry["anchor"] = spec.anchor.isoformat()
             try:
                 record = rt.planner.run_skill(skill)
                 iteration = apply_run(skill, record, store, rt.registry, now)

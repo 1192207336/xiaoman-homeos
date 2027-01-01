@@ -1,0 +1,8 @@
+期望药品：半片 非布司他
+提醒卡片：theme=warn title=该吃药了：非布司他 buttons=['已服药', '稍后提醒'] rendered=True
+语音播报：提醒你：今天该吃半片非布司他了。请把半颗药放在镜头前，然后点已服药确认。 [voxcpm2_online]
+确认结果：clicked=True confirmed=True source=touch button=已服药 elapsed=5.77s timed_out=False
+留证照片：.tmp\board_med_every_other_1\med_photos\med_confirm_20270101-080000_234152-home-0.jpg（58236 字节，frame=234152-home-0）
+最终卡片：theme=ok title=已记录服药 rendered=True
+落库：event_id=1 med_log_id=1 outcome=confirmed
+{"expected": "非布司他", "dose": "半片", "confirmed": true, "clicked": true, "recorded": true, "reason": "confirmed", "source": "touch", "button": "已服药", "photo": ".tmp\\board_med_every_other_1\\med_photos\\med_confirm_20270101-080000_234152-home-0.jpg", "photo_ok": true, "event_id": 1, "med_log_id": 1}

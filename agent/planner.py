@@ -142,7 +142,8 @@ class Planner:
             record.skill_version = skill.version
 
         ctx = ToolContext(backend=self._backend, cloud=self._cloud, config=self.config,
-                          memory=self.memory, now=self.now_fn)
+                          memory=self.memory, now=self.now_fn,
+                          skill_id=skill.skill_id if skill else "")
         if budget_exceeded(self._calls_today, self.config.safety.daily_call_budget):
             record.status = _STATUS_DEGRADED
             record.failure_reason = "今日云端调用已达上限 %d，切为仅本地告警" % self.config.safety.daily_call_budget
@@ -235,7 +236,7 @@ class Planner:
                            skill_id=skill.skill_id, skill_version=skill.version,
                            started=started.replace(microsecond=0).isoformat())
         ctx = ToolContext(backend=self._backend, cloud=self._cloud, config=self.config,
-                          memory=self.memory, now=self.now_fn)
+                          memory=self.memory, now=self.now_fn, skill_id=skill.skill_id)
 
         for name in skill.preconditions:
             if not self._backend.check_precondition(name):

@@ -1,6 +1,6 @@
 # 投稿作战包
 
-更新 2026-12-26。官方规则以[赛道规则页](https://openbmb.cn/docs/community/minicpm-spark-program-hardware)为准。**初审走低硬件方案：不焊接、不接底盘/舵机/灯，只用板子自带摄像头/屏幕/扬声器 + PC，详见 [docs/initial-review-plan.md](initial-review-plan.md)。** 2026-12-25 实板已验证：PC 代理 VoxCPM2 → 板端播报、药盒 OCR 防误服闭环（红/绿卡 + 动态播报 + 触摸确认 + SQLite）；2026-12-26 新增实板验证：Server酱手机推送与药盒红/黄卡告警（测试通知与红/黄告警均 HTTP 200，用户确认微信「方糖」收到）。
+更新 2027-01-01。官方规则以[赛道规则页](https://openbmb.cn/docs/community/minicpm-spark-program-hardware)为准。**初审走低硬件方案：不焊接、不接底盘/舵机/灯，只用板子自带摄像头/屏幕/扬声器 + PC，详见 [docs/initial-review-plan.md](initial-review-plan.md)。** 2026-12-25 实板已验证：PC 代理 VoxCPM2 → 板端播报、药盒 OCR 防误服闭环（红/绿卡 + 动态播报 + 触摸确认 + SQLite）；2026-12-26 新增实板验证：Server酱手机推送与药盒红/黄卡告警（测试通知与红/黄告警均 HTTP 200，用户确认微信「方糖」收到）；2026-12-27~28 实板完成药盒防误服最终两轮验证并归档原始证据：拿错药盒（藿香正气水，期望非布司他）→ 红卡拦阻 + VoxCPM2 播报 + Server酱 `urgent` 推送（HTTP 200，id `4f17a7c7`）；拿对药盒（非布司他）→ 绿卡 + VoxCPM2 播报 + IMU 轻敲确认（0.16s）并落库，完整证据见 `demo/board-evidence-20261228/README.md`（代码 `4a6462e`、`e0e081b`、`8345d6b`）。 2027-01-01 实板验证隔天吃药提醒 + 确认瞬间拍照留证：提醒卡 → VoxCPM2 在线播报 → 触摸「已服药」5.77s → 确认瞬间拍照 58,236 字节 → `med_logs.confirm_frame_path`/`events.frame_path` 落库，完整证据见 `demo/board-evidence-20270101/README.md`；全量单测 358 项通过。
 
 ## 1. 入口与时间线
 
@@ -17,9 +17,9 @@
 | D+0（12-21） | 记签收日期；按 `firmware/README.md` 跑第 1–2 步（系统/网络/摄像头） |
 | D+1 ~ D+3（12-22 ~ 12-24） | 舵机空转 → 装云台 → 限位校准 → 门控 → harness（`--with-gate` 单进程）→ 屏幕/语音/IMU；**12-24 决定初审不接线**：底盘/舵机/灯先收起来，主线改为固定机位实板演示 |
 | D+4 ~ D+5（12-25 ~ 12-26） | 12-25 已实板验证 VoxCPM2 播报与药盒 OCR 防误服（红/绿卡、触摸确认、SQLite）；继续彩排吃药提醒出声、固定机位找物红框、纠错/回放 → 实拍实板段 + 模拟器录屏；官方模型 API（MAP 设备绑定 + Agent 设备签名）✅ 12-21 已完成并实测 |
-| D+6 ~ D+7（12-27 ~ 12-28） | 剪 3–4 分钟初审视频（脚本见 `docs/video-script.md`），实拍/模拟逐段标注 |
-| D+8 ~ D+10（12-29 ~ 12-31） | 填投稿表单 → **12-30 投初审版**（通过即免费留板） |
-| D+11 ~ D+14（01-01 ~ 01-04） | 按初审反馈补拍/修订；01-15 截稿前再投终版 |
+| D+6 ~ D+7（12-27 ~ 12-28） | 12-27 完成 3–4 分钟预演草稿（`docs/assets/initial-review-draft.mp4`，2:37）；12-27~28 实板复测药盒红卡/绿卡并归档证据 `demo/board-evidence-20261228/`；剩现场实拍（手机拍屏/扬声器/终端）替换草稿对应段落 |
+| D+8 ~ D+10（12-29 ~ 12-31） | 12-28 已归档药盒红/绿卡证据并备好 B 站投稿包（`docs/video-script.md`）；现场实拍替换顺延 |
+| D+11 ~ D+14（01-01 ~ 01-04） | **2027-01-01 实板跑通隔天提醒 + 确认拍照留证并归档证据 `demo/board-evidence-20270101/`；尽快填表投初审版（避免拖过 01-04 借用期）**；补拍手机拍屏/扬声器实拍替换草稿并上传 B 站；按初审反馈修订，01-15 截稿前可再投终版 |
 
 > 原自设节点 12-23 偏紧：若当天已能拍完硬件演示就先投；来不及则按上表在 12-31 前投初审版，只要通过初审就能免费留板，不必赶在 01-04 寄回。
 
@@ -27,9 +27,9 @@
 
 | 官方验收 | 我们的证据 | 在哪 | 状态 |
 | --- | --- | --- | --- |
-| 硬件参与且模型贡献明确 | 固定机位摄像头取帧 → MiniCPM-V 输出证据区域 → 板载屏幕原图红框 + 中文结果卡；MiniCPM-OCR 1.0 识别药盒 → 规则核验 → 红/绿主题卡 + VoxCPM2 动态播报 + 触摸/IMU 确认；板载屏幕 + 扬声器完成吃药提醒；每一步都由模型/技能输出决定 | `firmware/hal.py`、`agent/cloud.py`、`agent/med_demo.py`、`docs/model-card.md`、`docs/video-script.md` | 药盒防误服与 VoxCPM2 播报已实板验证；找物/提醒待彩排实拍 |
-| 场景具体且结果可验证 | 实板：找物闭环、药盒防误服（拿错红屏拦阻、拿对触摸确认写日志、超时不记已服药）、定时提醒、纠错回放；模拟器：八场景输入/行为/证据，51 项验收 + 351 项单测；底盘/灯光/云台为模拟器验证并在视频/表单如实标注 | `docs/scenarios.md`、`docs/initial-review-plan.md`、`python -m sim.run_scenarios`、`python -m unittest discover -s tests` | 药盒闭环已验证；其余已完成，实拍待录 |
-| 过程可查、材料可复现 | README 快速开始全部真跑过；配置样例、数据卡、模型卡、待确认项、原始素材与日志留档 | `README.md`、`docs/` | 已完成；视频草稿已上线，Release `v1.0.0-initial`（含视频附件）已发布 |
+| 硬件参与且模型贡献明确 | 固定机位摄像头取帧 → MiniCPM-V 输出证据区域 → 板载屏幕原图红框 + 中文结果卡；MiniCPM-OCR 1.0 识别药盒 → 规则核验 → 红/绿主题卡 + VoxCPM2 动态播报 + 触摸/IMU 确认；板载屏幕 + 扬声器完成吃药提醒；每一步都由模型/技能输出决定 | `firmware/hal.py`、`agent/cloud.py`、`agent/med_demo.py`、`docs/model-card.md`、`docs/video-script.md`、`demo/board-evidence-20261228/README.md`、`demo/board-evidence-20270101/README.md` | 药盒防误服（红/绿卡完整证据，12-27~28）、隔天提醒 + 确认拍照留证（2027-01-01）与 VoxCPM2 播报已实板验证；找物/提醒待现场实拍（板测链路已跑通） |
+| 场景具体且结果可验证 | 实板：找物闭环、药盒防误服（拿错红屏拦阻、拿对触摸/IMU 确认写日志、超时不记已服药）、定时提醒、纠错回放；模拟器：八场景输入/行为/证据，51 项验收 + 358 项单测；底盘/灯光/云台为模拟器验证并在视频/表单如实标注 | `docs/scenarios.md`、`docs/initial-review-plan.md`、`demo/board-evidence-20261228/README.md`、`demo/board-evidence-20270101/README.md`、`python -m sim.run_scenarios`、`python -m unittest discover -s tests` | 药盒闭环与隔天提醒拍照闭环已验证并留原始帧/日志/事件库/推送记录；其余已完成，现场实拍待录 |
+| 过程可查、材料可复现 | README 快速开始全部真跑过；配置样例、数据卡、模型卡、待确认项、原始素材与日志留档 | `README.md`、`docs/`、`demo/board-evidence-20261228/`、`demo/board-evidence-20270101/` | 已完成；视频预演草稿已上线，Release `v1.0.0-initial`（含视频附件）已发布，实板红/绿卡与隔天提醒留证证据已入库 |
 | 红线：仅 API 连通或展示预装应用不算 | 核心镜头是「模型判断 → 屏幕红框/扬声器实际动作 → 事件落库」；预装 YOLO 只做门控第三路之一，不撑场 | 视频旁白里要明说 | 分镜已体现 |
 
 ## 3. 投稿表单可粘贴文案
@@ -48,15 +48,15 @@
 
 **应用效果：** 初审实板演示四条可验证链路：①固定机位找手表充电器——MiniCPM-V 指出位置与证据区域，板载屏幕在原图上用红框标出并显示中文结果卡，事件入库可查；②药盒 OCR 防误服——MiniCPM-OCR 读药名/规格/用法，规则核验后拿错红屏 + VoxCPM2 语音拦阻并推送 urgent 手机告警，拿对绿屏并点左半「已服药」/轻敲确认才写日志，未确认服药推送 warn 黄卡提醒；③一句话设定时吃药提醒——本地调度 `schedule` 到点自动触发（同分钟只触发一次），板载屏幕显示、扬声器播报并经 Server酱推送到手机，不依赖相机、云台；④一句纠错改写事件记忆并升版关联技能，回放旧帧红框与位置变化。仓库同时保留完整八场景与单测作为可复现验证：教技能与自评升版、端侧门控异常告警、语音回溯、联动灯光降级、纠错回放、定时提醒、底盘小步移动与红外避障急停（其中底盘、云台、实体灯网关当前为软件/模拟器验证，未接线实拍，视频中明确标注）。每个场景给出输入、行为与可查证据。
 
-**完成度：** 截至 2026-12-26：不依赖开发板的 Agent 规划闭环、技能库（教学/自评/升版/回滚）、事件记忆库、事件接收端、八场景与纠错/回放、定时吃药提醒与本地定时调度 `schedule`（同分钟去重、重启续传，`tests/test_scheduler.py` 8 项）、可选手机推送通道（`notify.push` 默认落本地 jsonl，配 `notify.webhook_url` 后可推送 generic/ntfy/Server酱/企业微信机器人，远程失败不阻塞主流程，`tests/test_notify.py` 9 项；2026-12-26 已用 Server酱 完成真实手机推送验收：测试通知与药盒红/黄卡告警均 HTTP 200，用户确认微信收到）已完成；验收 51/51、单测 351 项；实板 2026-12-21 完成系统/摄像头出帧/屏幕中文与红框原图结果卡/PWM 通道/触摸设备/IMU/预装 YOLO/音频通路与 `harness_server --with-gate` 联调（镜头膜已取、画面清晰）；2026-12-25 实板完成 PC 代理 VoxCPM2 → 板端播报（流式 WAV 头修复，`speaker/play_wav`）与药盒 OCR 防误服闭环：真实 `MiniCPM-OCR-1.0` 识别布洛芬/维生素C 标签（兼容 Markdown 标题输出），拿错红屏 + 动态语音拦阻并写 `med_mismatch`，拿对绿屏 + 语音、左半触摸 `(126,442)` 确认写 `med`，8 秒超时写 `med_unconfirmed` 不记已服药，OCR 字段脱敏入 `med_logs`；端侧门控采样工具 `agent/gate_eval.py` 实板测得静止桌面 30.2s 检查 139 帧、0 事件包（累计 5048 帧 / 4 事件包，节省 99.9%，`demo/gate-eval-20261225-*.json`）；找物彩排 `board_demo` 续用最新版技能，并在自评升版后自动加载新版重试一次（`--max-retries` 默认 1，`tests/test_board_demo.py` 8 项）；端侧事件包上传失败进 `spool/pending.jsonl` 待传队列，主循环按 `upload_retry_s`（默认 5s）FIFO 自动补传，重启续传且不重复写 spool（`tests/test_spool_retry.py` 5 项）；实板+云端分段耗时实测（`agent.latency_eval.py`，`demo/latency-eval-20261225.json`）：`/health` 0.019s、取帧含下载 0.063s、门控检查 4.62 帧/秒、真实 `MiniCPM-V-4.7-1B` 复核均值 1.128s（3 次 0.918–1.470s，3/3 带 bbox），取帧+复核合计 1.191s；接收复核 `Ingest.handle` 均值 2.127s（3 次 1.078–3.731s，3 次 `normal/info` 并落通知），取帧+接收复核 2.186s（不含板端 HTTP 上传、规划/屏幕/播报，不冒充完整告警端到端；报告 `demo/latency-eval-20261225-ingest.json`）；同日以板端 StubHAL 模拟门控触发 + PC 真实接收端跑通真实 HTTP 事件包链路（含帧地址改写、离线入队与恢复补传，真实 `MiniCPM-V-4.7-1B` 复核并落通知；stub 帧仅验证链路，真机物理触发与语音确认待彩排补测）；同日板端配置持久化 `upload_url=http://10.102.168.100:18090/ingest` 与 `base_url=http://10.102.168.1:8080`（备份保留），重启 harness 后 `/gate/stats` 显示 `upload_url_configured=true`，板到 PC 18090 实测 POST 200，`agent.cli doctor` 对实板 `配置问题：无`；2026-12-25 晚线下验收：用户同意开声后 `audio_volume=20`，实板复验右键「稍后提醒」`(495,391)`、IMU 轻敲 `acc_delta=0.336g`，真实门控触发 4 次并落 `ingest.jsonl` 6 条（3 normal/info + 3 alert/urgent），接收端需带 `XIAOMAN_DEVICE_BACKEND=device` 才能把告警播报下发板端（实测 `mode=voxcpm2_online`、`muted=false`）；2026-12-26 药盒红/黄卡告警接入手机推送并实板验证（Server酱 HTTP 200：红卡拿错 `b743880b`、红卡无法确认 `79087b95`/`c5e34d24`、黄卡未确认服药 `2096303e`）；药盒 OCR 增第 4 块「中下带」裁切（整图 + 4 裁切选优）并加固 `_extract_json` 坏 JSON 修复，近景实拍读出「非布司他片」；找物四角复核改为四角全查并按目标关键词与置信度选最佳候选；全量单测 351 项；官方模型 API 已通过 MAP 设备绑定与设备级 P-256 请求签名接入 Agent，实测 `/v1/models` 10 个模型、`MiniCPM5-15B-A2.5B` 对话与工具调用解析、`MiniCPM-V-4.7-1B` 视觉复核 JSON、`MiniCPM-OCR-1.0` 票据抽取与脱敏、PC 侧 VoxCPM2 出音频并下发板端；板端原生 TTS/ASR 端点尚未接，离线预录 WAV 兜底保留；底盘配件已到货但未接线，TB6612/红外/舵机/实体灯网关未接入，不纳入初审实机演示，相关驱动与模拟器验收保留在仓库；自建数据集离线工具链已就绪（`train/`：标注校验/统计/分层 800/300 切分/SFT 导出、区域马赛克/模糊+去 EXIF 脱敏、视觉模型逐张预测、recall/FPR/证据框 IoU 评测报告，`tests/test_train_dataset.py` 15 项 + `tests/test_train_eval.py` 18 项）；真实数据采集、许可确认、LoRA 训练与量化上板为加分项，初审未做。
+**完成度：** 截至 2027-01-01：**2027-01-01 实板新增**：一句话注册隔天提醒（`every_days: 2` + `anchor`，跨月不连触）、工具 `med.remind_confirm`（提醒卡 → VoxCPM2 在线播报 → 触摸/IMU 确认 → 确认瞬间拍照留证 → 写入 `med_logs.confirm_frame_path`/`events.frame_path`，超时/稍后提醒/拍照失败 fail-safe 记 `med_unconfirmed`）；实板跑通一轮「非布司他半片」确认拍照（5.77s，照片 58,236 字节，`event_id=1`/`med_log_id=1`），证据归档 `demo/board-evidence-20270101/`；新增 `agent/med_reminder.py`、`skills/med_every_other_day.yaml` 与 `tests/test_med_schedule.py` 7 项，全量单测 358 项通过。此前 2026-12-27~28 实板新增：修复 `api.modelbest.cn` 多 AAAA 不可达导致 Python 3.9 `urllib` 串行等 IPv6 超时、MAP 设备签名过期 401 `invalid_device_proof`（`agent/llm/openai_compat.py` 改为 IPv4 优先，提交 `4a6462e`）；给倾斜药盒 OCR 加旋转兜底（整图/裁切全空时顺/逆时针重试 25°/35°/-25°，提交 `4a6462e` / `e0e081b`）；实板跑通红卡（期望非布司他、画面藿香正气水 → 识别「香正气水」→ `mismatch` 红卡 + VoxCPM2 在线播报 + Server酱 `urgent` HTTP 200 id `4f17a7c7` + `med_logs`/`events` 落库）与绿卡（画面非布司他 → `match` 绿卡 + VoxCPM2 在线播报 + IMU 轻敲 0.16s 确认「已服药」+ 无推送 + `med_logs.confirmed=1`），完整证据归档 `demo/board-evidence-20261228/`（提交 `8345d6b`）。此前截至 2026-12-26：不依赖开发板的 Agent 规划闭环、技能库（教学/自评/升版/回滚）、事件记忆库、事件接收端、八场景与纠错/回放、定时吃药提醒与本地定时调度 `schedule`（同分钟去重、重启续传，`tests/test_scheduler.py` 8 项）、可选手机推送通道（`notify.push` 默认落本地 jsonl，配 `notify.webhook_url` 后可推送 generic/ntfy/Server酱/企业微信机器人，远程失败不阻塞主流程，`tests/test_notify.py` 9 项；2026-12-26 已用 Server酱 完成真实手机推送验收：测试通知与药盒红/黄卡告警均 HTTP 200，用户确认微信收到）已完成；验收 51/51、单测 358 项；实板 2026-12-21 完成系统/摄像头出帧/屏幕中文与红框原图结果卡/PWM 通道/触摸设备/IMU/预装 YOLO/音频通路与 `harness_server --with-gate` 联调（镜头膜已取、画面清晰）；2026-12-25 实板完成 PC 代理 VoxCPM2 → 板端播报（流式 WAV 头修复，`speaker/play_wav`）与药盒 OCR 防误服闭环：真实 `MiniCPM-OCR-1.0` 识别布洛芬/维生素C 标签（兼容 Markdown 标题输出），拿错红屏 + 动态语音拦阻并写 `med_mismatch`，拿对绿屏 + 语音、左半触摸 `(126,442)` 确认写 `med`，8 秒超时写 `med_unconfirmed` 不记已服药，OCR 字段脱敏入 `med_logs`；端侧门控采样工具 `agent/gate_eval.py` 实板测得静止桌面 30.2s 检查 139 帧、0 事件包（累计 5048 帧 / 4 事件包，节省 99.9%，`demo/gate-eval-20261225-*.json`）；找物彩排 `board_demo` 续用最新版技能，并在自评升版后自动加载新版重试一次（`--max-retries` 默认 1，`tests/test_board_demo.py` 8 项）；端侧事件包上传失败进 `spool/pending.jsonl` 待传队列，主循环按 `upload_retry_s`（默认 5s）FIFO 自动补传，重启续传且不重复写 spool（`tests/test_spool_retry.py` 5 项）；实板+云端分段耗时实测（`agent.latency_eval.py`，`demo/latency-eval-20261225.json`）：`/health` 0.019s、取帧含下载 0.063s、门控检查 4.62 帧/秒、真实 `MiniCPM-V-4.7-1B` 复核均值 1.128s（3 次 0.918–1.470s，3/3 带 bbox），取帧+复核合计 1.191s；接收复核 `Ingest.handle` 均值 2.127s（3 次 1.078–3.731s，3 次 `normal/info` 并落通知），取帧+接收复核 2.186s（不含板端 HTTP 上传、规划/屏幕/播报，不冒充完整告警端到端；报告 `demo/latency-eval-20261225-ingest.json`）；同日以板端 StubHAL 模拟门控触发 + PC 真实接收端跑通真实 HTTP 事件包链路（含帧地址改写、离线入队与恢复补传，真实 `MiniCPM-V-4.7-1B` 复核并落通知；stub 帧仅验证链路，真机物理触发与语音确认待彩排补测）；同日板端配置持久化 `upload_url=http://10.102.168.100:18090/ingest` 与 `base_url=http://10.102.168.1:8080`（备份保留），重启 harness 后 `/gate/stats` 显示 `upload_url_configured=true`，板到 PC 18090 实测 POST 200，`agent.cli doctor` 对实板 `配置问题：无`；2026-12-25 晚线下验收：用户同意开声后 `audio_volume=20`，实板复验右键「稍后提醒」`(495,391)`、IMU 轻敲 `acc_delta=0.336g`，真实门控触发 4 次并落 `ingest.jsonl` 6 条（3 normal/info + 3 alert/urgent），接收端需带 `XIAOMAN_DEVICE_BACKEND=device` 才能把告警播报下发板端（实测 `mode=voxcpm2_online`、`muted=false`）；2026-12-26 药盒红/黄卡告警接入手机推送并实板验证（Server酱 HTTP 200：红卡拿错 `b743880b`、红卡无法确认 `79087b95`/`c5e34d24`、黄卡未确认服药 `2096303e`）；药盒 OCR 增第 4 块「中下带」裁切（整图 + 4 裁切选优）并加固 `_extract_json` 坏 JSON 修复，近景实拍读出「非布司他片」；找物四角复核改为四角全查并按目标关键词与置信度选最佳候选；全量单测 358 项；官方模型 API 已通过 MAP 设备绑定与设备级 P-256 请求签名接入 Agent，实测 `/v1/models` 10 个模型、`MiniCPM5-15B-A2.5B` 对话与工具调用解析、`MiniCPM-V-4.7-1B` 视觉复核 JSON、`MiniCPM-OCR-1.0` 票据抽取与脱敏、PC 侧 VoxCPM2 出音频并下发板端；板端原生 TTS/ASR 端点尚未接，离线预录 WAV 兜底保留；底盘配件已到货但未接线，TB6612/红外/舵机/实体灯网关未接入，不纳入初审实机演示，相关驱动与模拟器验收保留在仓库；自建数据集离线工具链已就绪（`train/`：标注校验/统计/分层 800/300 切分/SFT 导出、区域马赛克/模糊+去 EXIF 脱敏、视觉模型逐张预测、recall/FPR/证据框 IoU 评测报告，`tests/test_train_dataset.py` 15 项 + `tests/test_train_eval.py` 18 项）；真实数据采集、许可确认、LoRA 训练与量化上板为加分项，初审未做。
 
 **GitHub / 项目链接：** https://github.com/1192207336/xiaoman-homeos （含 README、一页展示页 `docs/index.html`、复现文档、数据卡、模型卡、Release）　**在线展示页：** https://1192207336.github.io/xiaoman-homeos/
 
-**演示视频 / 截图：** 初审演示视频预演草稿（2026-12-27，2 分 37 秒，1920×1080 H.264，约 24 MB）：https://1192207336.github.io/xiaoman-homeos/assets/initial-review-draft.mp4 （仓库内 `docs/assets/initial-review-draft.mp4`，无需登录即可在线播放）。旁白由 VoxCPM2 合成；画面为实板原帧 / 本次真实模型返回 / 界面示意，每页如实标注；现场实拍镜头待板子重新上线后补录替换。截图见 `docs/assets/` 与 `demo/`；实板红/绿卡完整证据（原始帧、日志、事件库导出、Server酱推送记录）见 `demo/board-evidence-20261228/README.md`。
+**演示视频 / 截图：** 初审演示视频预演草稿（2026-12-27，2 分 37 秒，1920×1080 H.264，约 24 MB）：https://1192207336.github.io/xiaoman-homeos/assets/initial-review-draft.mp4 （仓库内 `docs/assets/initial-review-draft.mp4`，无需登录即可在线播放）。旁白由 VoxCPM2 合成；画面为实板原帧 / 本次真实模型返回 / 界面示意，每页如实标注；现场实拍镜头（含手机拍屏）待补录替换。截图见 `docs/assets/` 与 `demo/`；实板红/绿卡完整证据（原始帧、日志、事件库导出、Server酱推送记录）见 `demo/board-evidence-20261228/README.md`，隔天提醒确认拍照留证证据见 `demo/board-evidence-20270101/README.md`。B 站上传标题/简介/标签/封面见 `docs/video-script.md` 的「B站投稿包」。
 
 **原创声明：** 作品为本人独立开发，所用开源模型、数据集与第三方代码均在仓库注明来源与许可。
 
-参赛者：〔姓名〕　联系方式：〔手机〕/〔邮箱〕　日期：〔2027-01-XX〕
+参赛者：〔姓名〕　联系方式：〔手机〕/〔邮箱〕　日期：2027-01-01
 
 ## 3.5 评审速记：三个记忆点与备答
 
@@ -70,7 +70,7 @@
 - **效果稳定吗？** 药盒 OCR 用「整图 + 4 裁切」选优，识别失败或药名不清按 `uncertain` 红屏拦阻（fail-safe），绝不猜着放行；找物贴边目标四角放大复核，按目标关键词与置信度选最佳候选。
 - **和预装 CPM Harness 什么关系？** 小满是挂在其上的成长层：技能自演化、事件记忆、端侧门控与动作闭环；板端工具服务作为契约过渡。
 - **哪些还没做？** 底盘/云台/实体灯网关接线实拍、板端原生 TTS/ASR、真实数据 LoRA 训练；初审版如实标注为软件/模拟器验证或下一步，不冒充实拍。
-- **怎么复现？** 不依赖开发板与 API key：`python -m sim.run_scenarios`（51/51）+ `python -m unittest discover -s tests`（351 项）；实板命令与实测报告见 README 与 `demo/`。
+- **怎么复现？** 不依赖开发板与 API key：`python -m sim.run_scenarios`（51/51）+ `python -m unittest discover -s tests`（358 项）；实板命令与实测报告见 README 与 `demo/`。
 
 ## 4. 投稿前 24 小时检查清单
 
@@ -91,3 +91,5 @@
 | 灯控通道（米家 / Home Assistant / 红外桥） | `lamp_gateway` 真实现 | 你拍板 |
 | 官方 API key / 基址 / 模型名（MAP 平台） | Agent 与板端 TTS/ASR 真调用 | ✅ 2026-12-21 MAP 设备绑定完成，Agent 已接设备 P-256 签名并实测对话/工具调用/视觉/OCR；板端 TTS/ASR 待接签名或可用 key |
 | 板子实测数据（帧率、门控触发率、告警延迟） | 模型卡指标与视频字幕 | 上板后一起测（药盒 OCR 时延 1.4–4.6s 已有初测） |
+| 投稿表单个人信息（姓名/手机/邮箱） | 填报名表单 | 你本人填 |
+| 手机拍屏/扬声器实拍片段（可选但建议） | 替换草稿第 3–5 段 CSS 示意 | 你本人拍 |

@@ -1,0 +1,25 @@
+# 技能模板：隔一天吃半片非布司他；确认瞬间拍照留证并写入用药日志。
+# 载入方式：SkillStore.load_templates(Path("skills"))，随后过 validate_skill 才能注册。
+# 也可用一句话注册（anchor 取当天）：python -m agent.cli teach "隔一天早上 8 点提醒我吃半片非布司他" --confirm --no-llm
+skill_id: med_every_other_day
+version: 1
+description: 隔一天提醒吃半片非布司他；确认时拍照留证并记入用药日志
+trigger:
+  type: schedule
+  cron: 0 8 * * *
+  every_days: 2
+  anchor: "2027-01-01"
+preconditions: []
+steps:
+  - tool: med.remind_confirm
+    args:
+      expected: 非布司他
+      dose: 半片
+      preset: home
+      confirm_timeout: 45
+success_criteria:
+  - 提醒已显示并播报
+fallback:
+  - retry_once
+  - notify_human
+source_text: 隔一天提醒我吃半片非布司他

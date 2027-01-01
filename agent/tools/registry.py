@@ -99,6 +99,7 @@ class ToolContext:
     notes: List[str] = field(default_factory=list)
     calls: List[Dict[str, Any]] = field(default_factory=list)
     now: Callable[[], Any] = None  # 便于测试注入时间
+    skill_id: str = ""  # 当前执行的技能 id（写事件/用药日志用）
 
     def remember_frame(self, frame: Dict[str, Any]) -> str:
         fid = frame["id"]

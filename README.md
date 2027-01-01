@@ -9,12 +9,12 @@
 `端侧先看` · `云端再想` · `动作落地` · `技能越用越熟`
 
 [![MiniCPM 火种计划](https://img.shields.io/badge/MiniCPM%20%E7%81%AB%E7%A7%8D%E8%AE%A1%E5%88%92-S2%20%E6%99%BA%E8%83%BD%E7%A1%AC%E4%BB%B6%E8%B5%9B%E9%81%93-ff9a52)](https://openbmb.cn/docs/community/minicpm-spark-program-hardware)
-[![Tests](https://img.shields.io/badge/Tests-%E5%8D%95%E6%B5%8B%20351%20%E9%A1%B9%E9%80%9A%E8%BF%87-brightgreen)](#快速开始)
+[![Tests](https://img.shields.io/badge/Tests-%E5%8D%95%E6%B5%8B%20358%20%E9%A1%B9%E9%80%9A%E8%BF%87-brightgreen)](#快速开始)
 [![Scenarios](https://img.shields.io/badge/Scenarios-%E5%9C%BA%E6%99%AF%E9%AA%8C%E6%94%B6%2051%2F51-brightgreen)](#八个场景)
 [![Verified](https://img.shields.io/badge/Verified-%E5%AE%9E%E6%9D%BF%E5%B7%B2%E9%AA%8C%E8%AF%81%20VoxCPM2%20%C2%B7%20OCR%20%C2%B7%20Server%E9%85%B1-5eead4)](#当前进度与已验证事实)
 [![License](https://img.shields.io/badge/License-Apache-2.0-blue)](LICENSE)
 
-[在线项目展示页](https://1192207336.github.io/xiaoman-homeos/) · [初审演示视频草稿（MP4）](https://1192207336.github.io/xiaoman-homeos/assets/initial-review-draft.mp4) · [展示页源码](docs/index.html) · [投稿作战包](docs/submission.md) · [演示视频分镜](docs/video-script.md) · [实板红/绿卡证据](demo/board-evidence-20261228/README.md) · [架构说明](docs/architecture.md) · [GitHub](https://github.com/1192207336/xiaoman-homeos) · [Release 初审版](https://github.com/1192207336/xiaoman-homeos/releases/tag/v1.0.0-initial)
+[在线项目展示页](https://1192207336.github.io/xiaoman-homeos/) · [初审演示视频草稿（MP4）](https://1192207336.github.io/xiaoman-homeos/assets/initial-review-draft.mp4) · [展示页源码](docs/index.html) · [投稿作战包](docs/submission.md) · [演示视频分镜](docs/video-script.md) · [实板红/绿卡证据](demo/board-evidence-20261228/README.md) · [隔天提醒留证证据](demo/board-evidence-20270101/README.md) · [架构说明](docs/architecture.md) · [GitHub](https://github.com/1192207336/xiaoman-homeos) · [Release 初审版](https://github.com/1192207336/xiaoman-homeos/releases/tag/v1.0.0-initial)
 
 </div>
 
@@ -26,13 +26,19 @@ OpenBMB「MiniCPM 火种计划 S2」智能硬件赛道参赛项目（[赛道规�
 - **云端再想**：MiniCPM5-15B 规划与工具调用、MiniCPM-V-4.7-1B 场景理解与证据框、MiniCPM-OCR-1.0 读药盒 / 票据、VoxCPM2 语音合成；走官方 MAP 平台 + 设备级 P-256 签名。
 - **动作落地**：板载 640×480 屏原图红框 / 红绿黄结果卡 + 扬声器播报 + Server酱 手机推送；灯光、底盘、云台接口已预留。
 - **越用越熟**：一句话教成 cron 技能，自评升版可回滚；纠错即改写事件记忆；旧帧可回放定位。
-- **可复现**：不依赖开发板与 API key 可跑通八场景验收 **51/51** 与 **351 项单测**；初审走低硬件方案（[docs/initial-review-plan.md](docs/initial-review-plan.md)）。
+- **可复现**：不依赖开发板与 API key 可跑通八场景验收 **51/51** 与 **358 项单测**；初审走低硬件方案（[docs/initial-review-plan.md](docs/initial-review-plan.md)）。
 
-> **初审演示视频预演草稿（2026-12-27，2 分 37 秒）**：[在线播放](https://1192207336.github.io/xiaoman-homeos/assets/initial-review-draft.mp4) · [仓库文件](docs/assets/initial-review-draft.mp4)。旁白由 VoxCPM2 合成；画面由实板原帧、本次真实模型返回与界面示意组成，每页右上角如实标注；现场实拍镜头待板子重新上线后补录替换（分镜见 [docs/video-script.md](docs/video-script.md)）。
+> **初审演示视频预演草稿（2026-12-27，2 分 37 秒）**：[在线播放](https://1192207336.github.io/xiaoman-homeos/assets/initial-review-draft.mp4) · [仓库文件](docs/assets/initial-review-draft.mp4)。旁白由 VoxCPM2 合成；画面由实板原帧、本次真实模型返回与界面示意组成，每页右上角如实标注；现场实拍镜头（含手机拍屏）待补录替换（分镜见 [docs/video-script.md](docs/video-script.md)）。
 
 ## 当前进度与已验证事实
 
-**当前状态（2026-12-26）**：开发板 **2026-12-21 已到货**（签收次日起 14 个自然日，借用期至 2027-01-04；通过初审即可免费留板），已完成第一轮上板自检（清单与实测记录见 [firmware/README.md](firmware/README.md)）：USB 网口 SSH 可连，`harness_server --with-gate` 在板上跑通，摄像头/屏幕中文/PWM 通道/触摸设备/IMU/预装 YOLO/音频通路已实测；镜头保护膜已取下、摄像头画面正常，现场确认无云台舵机，场景 1–4 改固定机位演示；板子已通过 PC 热点连上外网（`/boot/wifi.*` 持久化）；2026-12-25 当前经 USB 网络在线，板端 `upload_url`/`base_url` 已持久配置（`/gate/stats` 显示 `upload_url_configured=true`）；当晚线下验收已开声至 `audio_volume=20`，实板确认右键「稍后提醒」/ IMU 轻敲，真实门控触发上传并落 `ingest.jsonl` 6 条（含 3 条 urgent 告警）与 VoxCPM2 实播。**MAP 设备绑定已完成**，Agent 侧已接设备级 P-256 请求签名并实测官方模型列表、对话、工具调用、视觉复核与 OCR 脱敏（`MiniCPM5-15B-A2.5B` / `MiniCPM-V-4.7-1B` / `MiniCPM-OCR-1.0`）；板端语音端点与灯光网关还没填。已实板验证 **PC 代理 VoxCPM2 → 板端扬声器播报**（SSE 音频流修复 WAV 头后经 `speaker/play_wav` 播放，失败回退预录/板端 TTS；2026-12-25 晚已开声至 `audio_volume=20`，用户确认音量合适）和 **药盒 OCR 防误服闭环**（取帧 → MiniCPM-OCR 提取药名/规格/用法 → 规则核验 → 红/绿结果卡 + 动态播报 → 触摸左半「已服药」或 IMU 轻敲确认 → 写入 SQLite `med_logs`/`events`；拿错药盒红屏拦阻，超时或「稍后提醒」不记为已服药；2026-12-26 结果卡接入手机推送：拿错/无法确认推 `urgent` 红卡告警，核对通过但超时或「稍后提醒」推 `warn` 黄卡告警，绿卡确认不推送；药盒 OCR 改为整图 + 4 块裁切选优，坏 JSON 自动修复；找物四角复核改为四角全查并按目标关键词选最佳候选）。不依赖开发板、不依赖 API key 就能跑通八个演示场景（验收 51/51）和 351 项单测；新增**定时吃药提醒**（一句话教成 cron 技能，到点屏幕显示、播报并推送，不依赖相机、云台和云端；本地调度 `python -m agent.cli schedule` 到点自动触发，支持单次/常驻/预演，同分钟只触发一次；板端未配 TTS 时可用随仓库预录的提醒语音 `firmware/assets/med_reminder.wav` 兜底，上板拷到 `/root/audio/` 即可）、**可选手机推送通道**（`notify.push` 默认落 `data/notifications.jsonl`，配 `notify.webhook_url` 后可同步推送 generic / ntfy / Server酱 / 企业微信机器人，远程失败只记原因不阻塞主流程；本地 HTTP 替身单测 9 项；2026-12-26 已用 Server酱 完成真实手机推送验收（测试通知与药盒红/黄卡告警均 HTTP 200，用户确认微信「方糖」收到））、**自建数据集工具链**（`train/`：标注校验/统计/分层切分/SFT 导出、区域马赛克/模糊+去 EXIF 脱敏、视觉模型逐张预测与 recall/FPR/证据框 IoU 评测报告，33 项单测；仍无真实数据与权重，剩本人采集、许可确认与 GPU 训练）、**底盘小步移动与红外避障急停**（`chassis.move`，TB6612 + 双侧红外驱动已实现并有单测；配件已到货，初审不接线，作为软件/模拟器验证）、**纠错即学习**（一句纠正同步改写事件记忆、升版关联技能并留来源）和**空间记忆回放**（回放旧帧与红框、标出位置变化与过期提醒）。**初审走低硬件方案：不焊接、不接底盘/舵机/实体灯，只用板载摄像头/屏幕/扬声器 + PC，详见 [docs/initial-review-plan.md](docs/initial-review-plan.md)。** 投稿要交什么见 [docs/submission.md](docs/submission.md)，进度见 [docs/tasks.md](docs/tasks.md)。
+**当前状态（2027-01-01）**：2027-01-01 新增并实板验证「隔天吃药提醒 + 确认瞬间拍照留证」：`med.remind_confirm` 显示提醒卡 → VoxCPM2 在线播报 → 触摸 `已服药`（5.77s）→ 确认瞬间抓帧 58,236 字节存 `data/med_photos/` → 写入 `med_logs.confirm_frame_path`/`events.frame_path`，余量边界（超时/稍后提醒/拍照失败记 `med_unconfirmed`）已有 7 项单测与模拟器验证，完整证据见 [demo/board-evidence-20270101/README.md](demo/board-evidence-20270101/README.md)；全量单测 358 项通过。2026-12-27~28 实板完成药盒防误服最终两轮验证并归档证据：拿错药盒（藿香正气水，期望非布司他）→ 红卡拦阻 + VoxCPM2 播报 + Server酱 `urgent` 推送（HTTP 200，id `4f17a7c7`）；拿对药盒（非布司他）→ 绿卡 + VoxCPM2 播报 + IMU 轻敲确认（`confirmed=True`，`source=imu`，0.16s）并写入 SQLite，完整原始帧/日志/事件库导出/推送记录见 [demo/board-evidence-20261228/README.md](demo/board-evidence-20261228/README.md)（代码 `4a6462e`、`e0e081b`、`8345d6b`）；同期修复模型 API 的 IPv6 串行超时（`api.modelbest.cn` 多 AAAA 导致 MAP 签名过期 401）并加倾斜药盒 OCR 旋转兜底。开发板 **2026-12-21 已到货**（签收次日起 14 个自然日，借用期至 2027-01-04；通过初审即可免费留板），已完成第一轮上板自检（清单与实测记录见 [firmware/README.md](firmware/README.md)）：USB 网口 SSH 可连，`harness_server --with-gate` 在板上跑通，摄像头/屏幕中文/PWM 通道/触摸设备/IMU/预装 YOLO/音频通路已实测；镜头保护膜已取下、摄像头画面正常，现场确认无云台舵机，场景 1–4 改固定机位演示；板子已通过 PC 热点连上外网（`/boot/wifi.*` 持久化）；2026-12-25 当前经 USB 网络在线，板端 `upload_url`/`base_url` 已持久配置（`/gate/stats` 显示 `upload_url_configured=true`）；当晚线下验收已开声至 `audio_volume=20`，实板确认右键「稍后提醒」/ IMU 轻敲，真实门控触发上传并落 `ingest.jsonl` 6 条（含 3 条 urgent 告警）与 VoxCPM2 实播。**MAP 设备绑定已完成**，Agent 侧已接设备级 P-256 请求签名并实测官方模型列表、对话、工具调用、视觉复核与 OCR 脱敏（`MiniCPM5-15B-A2.5B` / `MiniCPM-V-4.7-1B` / `MiniCPM-OCR-1.0`）；板端语音端点与灯光网关还没填。已实板验证 **PC 代理 VoxCPM2 → 板端扬声器播报**（SSE 音频流修复 WAV 头后经 `speaker/play_wav` 播放，失败回退预录/板端 TTS；2026-12-25 晚已开声至 `audio_volume=20`，用户确认音量合适）和 **药盒 OCR 防误服闭环**（取帧 → MiniCPM-OCR 提取药名/规格/用法 → 规则核验 → 红/绿结果卡 + 动态播报 → 触摸左半「已服药」或 IMU 轻敲确认 → 写入 SQLite `med_logs`/`events`；拿错药盒红屏拦阻，超时或「稍后提醒」不记为已服药；2026-12-26 结果卡接入手机推送：拿错/无法确认推 `urgent` 红卡告警，核对通过但超时或「稍后提醒」推 `warn` 黄卡告警，绿卡确认不推送；药盒 OCR 改为整图 + 4 块裁切选优，坏 JSON 自动修复；找物四角复核改为四角全查并按目标关键词选最佳候选）。不依赖开发板、不依赖 API key 就能跑通八个演示场景（验收 51/51）和 358 项单测；新增**定时吃药提醒**（一句话教成 cron 技能，到点屏幕显示、播报并推送，不依赖相机、云台和云端；本地调度 `python -m agent.cli schedule` 到点自动触发，支持单次/常驻/预演，同分钟只触发一次；板端未配 TTS 时可用随仓库预录的提醒语音 `firmware/assets/med_reminder.wav` 兜底，上板拷到 `/root/audio/` 即可）、**可选手机推送通道**（`notify.push` 默认落 `data/notifications.jsonl`，配 `notify.webhook_url` 后可同步推送 generic / ntfy / Server酱 / 企业微信机器人，远程失败只记原因不阻塞主流程；本地 HTTP 替身单测 9 项；2026-12-26 已用 Server酱 完成真实手机推送验收（测试通知与药盒红/黄卡告警均 HTTP 200，用户确认微信「方糖」收到））、**自建数据集工具链**（`train/`：标注校验/统计/分层切分/SFT 导出、区域马赛克/模糊+去 EXIF 脱敏、视觉模型逐张预测与 recall/FPR/证据框 IoU 评测报告，33 项单测；仍无真实数据与权重，剩本人采集、许可确认与 GPU 训练）、**底盘小步移动与红外避障急停**（`chassis.move`，TB6612 + 双侧红外驱动已实现并有单测；配件已到货，初审不接线，作为软件/模拟器验证）、**纠错即学习**（一句纠正同步改写事件记忆、升版关联技能并留来源）和**空间记忆回放**（回放旧帧与红框、标出位置变化与过期提醒）。**初审走低硬件方案：不焊接、不接底盘/舵机/实体灯，只用板载摄像头/屏幕/扬声器 + PC，详见 [docs/initial-review-plan.md](docs/initial-review-plan.md)。** 投稿要交什么见 [docs/submission.md](docs/submission.md)，进度见 [docs/tasks.md](docs/tasks.md)。
+
+### 隔天吃药提醒 + 确认拍照留证（2027-01-01 新增，实板已跑通）
+
+- 一句话注册隔天提醒（`every_days: 2` + 起始日期 `anchor`，跨月也不会连触两天）：`python -m agent.cli teach "隔一天早上 8 点提醒我吃半片非布司他" --confirm --no-llm`，生成 `med_every_other_day`（也可直接改时间，如「晚上 9 点」）。
+- 手动测试一次（实板，确认前把半颗药放在镜头前）：`python -m agent.med_reminder --endpoint http://10.102.168.1:8080 --expected 非布司他 --dose 半片 --confirm-timeout 45`；模拟器无人值守测试加 `--sim --sim-confirm`。
+- 流程：提醒卡（「已服药」/「稍后提醒」）+ 语音 → 点按或轻敲确认 → 立刻抓一帧留证照片到 `data/med_photos/`，并写入 `med_logs.confirm_frame_path` 与 `events.frame_path`；超时、点「稍后提醒」或拍照失败只记 `med_unconfirmed`，不记为已服药（fail-safe）。定时调度到点自动执行同一闭环（`python -m agent.cli schedule --watch`）。
 
 ## 快速开始
 
@@ -42,7 +48,7 @@ OpenBMB「MiniCPM 火种计划 S2」智能硬件赛道参赛项目（[赛道规�
 pip install -r requirements.txt
 python -m agent.cli doctor              # 环境与配置自检
 python -m sim.run_scenarios             # 八个场景端到端，验收 51 / 51
-python -m unittest discover -s tests    # 351 项单测
+python -m unittest discover -s tests    # 358 项单测
 ```
 
 `sim.run_scenarios` 会重置 `data/` 与 `demo/frames/`，并写出 `demo/report-<时间戳>.md`。

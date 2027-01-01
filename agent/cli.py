@@ -348,13 +348,20 @@ def cmd_ingest(args: argparse.Namespace) -> int:
     return 0
 
 
+def _schedule_cadence(item: Dict[str, Any]) -> str:
+    every = int(item.get("every_days", 1) or 1)
+    if every <= 1:
+        return str(item.get("cron", ""))
+    return "%s 每%d天(起 %s)" % (item.get("cron", ""), every, item.get("anchor", ""))
+
+
 def _format_schedule_item(item: Dict[str, Any]) -> str:
     if item.get("error") and not item.get("skill_id"):
         return "调度失败：%s" % item["error"]
     head = "[%s] %s v%s（cron %s）" % (str(item.get("slot", ""))[-5:],
                                       item.get("skill_id", ""),
                                       item.get("version", "?"),
-                                      item.get("cron", ""))
+                                      _schedule_cadence(item))
     if not item.get("executed"):
         return head + " → 到点（未执行）"
     if item.get("error"):
@@ -377,8 +384,9 @@ def cmd_schedule(args: argparse.Namespace) -> int:
             return 0
         print("已注册定时技能（当前 %s）：" % now.replace(microsecond=0).isoformat())
         for it in items:
-            print("  %-22s v%d  cron %-12s 下次 %s"
-                  % (it["skill_id"], it["version"], it["cron"], it["next_at"] or "-"))
+            print("  %-22s v%d  cron %-28s 下次 %s"
+                  % (it["skill_id"], it["version"], _schedule_cadence(it),
+                     it["next_at"] or "-"))
         return 0
 
     state_path = Path(args.state) if args.state else None
